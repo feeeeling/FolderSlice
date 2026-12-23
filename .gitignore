@@ -1,0 +1,9 @@
+# Xcode & Swift Package Manager build artifacts
+.build/
+Packages/FolderSliceCore/.build/
+Packages/FolderSliceCore/.swiftpm/
+DerivedData/
+dist/
+*.xcuserdata
+xcuserdata/
+.DS_Store

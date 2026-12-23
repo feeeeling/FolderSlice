@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>$(DEVELOPMENT_LANGUAGE)</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIconFile</key>
+    <string></string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$(PRODUCT_NAME)</string>
+    <key>CFBundleDisplayName</key>
+    <string>文件夹夹</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+
+    <!-- LSUIElement 常驻菜单栏应用：不在 Dock 显示图标，不抢占前台应用顶部菜单栏 -->
+    <key>LSUIElement</key>
+    <true/>
+
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+
+    <!-- TCC / Powerbox 目录访问用途描述 (Files & Folders — MAS Lite 沙盒分支裁剪全部 Sparkle SU* 与 NSAppleEventsUsageDescription 键) -->
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>文件夹夹需要读取您通过文件夹选择器添加的“桌面”目录内容，用于在悬浮面板中展示缩略图、执行本地搜索及支持拖拽文件。</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>文件夹夹需要读取您通过文件夹选择器添加的“文稿”目录内容，用于在悬浮面板中展示文件列表、快速预览及支持拖拽操作。</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>文件夹夹需要读取您通过文件夹选择器添加的“下载”目录内容，方便您随时快速调取和整理近期下载的文件。</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>文件夹夹需要访问您添加的外置存储卷，以便在面板中浏览与拖拽外置磁盘中的项目文件。</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>文件夹夹需要访问您主动添加的网络共享目录，用于在悬浮面板中索引与预览相关文件。</string>
+</dict>
+</plist>
