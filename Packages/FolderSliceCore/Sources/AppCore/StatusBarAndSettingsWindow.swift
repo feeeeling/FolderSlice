@@ -23,6 +23,7 @@ public final class StatusBarController: NSObject {
     private var inputStatusTitle: String = L10n.tr("输入监听：检测中", "Input Monitoring: Checking")
     private var isTriggersPaused: Bool = false
     private var canCheckUpdates: Bool = false
+    private var mainHotKeyDisplay: String = "⌥Space"
 
     public override init() {
         super.init()
@@ -63,17 +64,19 @@ public final class StatusBarController: NSObject {
         inputMonitoringStatus: PermissionAuthorizationStatus,
         isEventTapActive: Bool,
         isPaused: Bool,
-        canCheckUpdates: Bool
+        canCheckUpdates: Bool,
+        mainHotKeyDisplay: String = "⌥Space"
     ) {
         self.availableGroups = groups
         self.activeGroupID = activeGroupID
         self.isTriggersPaused = isPaused
         self.canCheckUpdates = canCheckUpdates
+        self.mainHotKeyDisplay = mainHotKeyDisplay
 
         #if MAS_SANDBOX
         inputStatusTitle = L10n.tr(
-            "🟢 MAS Lite 沙盒模式 (⌥Space / 6pt 边缘槽位)",
-            "🟢 MAS Lite Sandbox (⌥Space / 6pt Dock Strips)"
+            "🟢 MAS Lite 沙盒模式 (\(mainHotKeyDisplay) / 6pt 边缘槽位)",
+            "🟢 MAS Lite Sandbox (\(mainHotKeyDisplay) / 6pt Dock Strips)"
         )
         #else
         switch inputMonitoringStatus {
@@ -84,12 +87,12 @@ public final class StatusBarController: NSObject {
         case .revokedAtRuntime:
             inputStatusTitle = L10n.tr("🟠 输入监听运行期已撤回 (快捷键保底)", "🟠 Input Monitoring Revoked (Hotkey Active)")
         case .denied, .notDetermined:
-            inputStatusTitle = L10n.tr("⚪️ 边缘监听未开启 (当前可用 ⌥Space)", "⚪️ Edge Wake Off (⌥Space Available)")
+            inputStatusTitle = L10n.tr("⚪️ 边缘监听未开启 (当前可用 \(mainHotKeyDisplay))", "⚪️ Edge Wake Off (\(mainHotKeyDisplay) Available)")
         }
         #endif
         statusItem?.button?.toolTip = L10n.tr(
-            "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)",
-            "Folder Slice (Click to toggle panel · Right-click menu · ⌥Space)"
+            "文件夹夹 (左键切换面板 · 右键菜单 · \(mainHotKeyDisplay))",
+            "Folder Slice (Click to toggle panel · Right-click menu · \(mainHotKeyDisplay))"
         )
         statusItem?.button?.setAccessibilityLabel(L10n.tr("文件夹夹菜单栏按钮", "Folder Slice Status Bar Item"))
     }
@@ -125,11 +128,10 @@ public final class StatusBarController: NSObject {
         contextMenu.removeAllItems()
 
         let toggleItem = NSMenuItem(
-            title: L10n.tr("显示 / 隐藏悬浮面板", "Show / Hide Floating Panel"),
+            title: "\(L10n.tr("显示 / 隐藏悬浮面板", "Show / Hide Floating Panel")) (\(mainHotKeyDisplay))",
             action: #selector(menuTogglePanel),
-            keyEquivalent: " "
+            keyEquivalent: ""
         )
-        toggleItem.keyEquivalentModifierMask = [.option]
         toggleItem.target = self
         contextMenu.addItem(toggleItem)
 
@@ -282,14 +284,128 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private static var localizedWindowTitle: String {
         L10n.tr(
-            "文件夹夹 (Folder Slice) — 偏好设置 (v1.1)",
-            "Folder Slice — Preferences (v1.1)"
+            "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)",
+            "Folder Slice — Preferences (v1.3)"
         )
     }
 
     public func windowWillClose(_: Notification) {
         NSApp.setActivationPolicy(.accessory)
         onWindowVisibilityChanged?(false)
+    }
+}
+
+// MARK: - Phase 4 F-24: Native AppKit Global Shortcut Recorder View
+
+struct CarbonShortcutRecorderView: NSViewRepresentable {
+    let formattedDisplay: String
+    var onRecordingStateChanged: ((Bool) -> Void)? = nil
+    let onRecordShortcut: (UInt32, UInt32) -> Void
+
+    func makeNSView(context _: Context) -> ShortcutCaptureButton {
+        ShortcutCaptureButton()
+    }
+
+    func updateNSView(_ nsView: ShortcutCaptureButton, context _: Context) {
+        nsView.formattedDisplay = formattedDisplay
+        nsView.onRecordingStateChanged = onRecordingStateChanged
+        nsView.onRecordShortcut = onRecordShortcut
+        nsView.refreshDisplayTitle()
+    }
+
+    final class ShortcutCaptureButton: NSButton {
+        var formattedDisplay: String = "⌥Space"
+        var onRecordingStateChanged: ((Bool) -> Void)?
+        var onRecordShortcut: ((UInt32, UInt32) -> Void)?
+        private var isRecording: Bool = false {
+            didSet {
+                if oldValue != isRecording {
+                    onRecordingStateChanged?(isRecording)
+                }
+            }
+        }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            bezelStyle = .rounded
+            font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+            target = self
+            action = #selector(toggleRecording)
+            refreshDisplayTitle()
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil && isRecording {
+                isRecording = false
+                refreshDisplayTitle()
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        @objc
+        private func toggleRecording() {
+            isRecording.toggle()
+            if isRecording {
+                window?.makeFirstResponder(self)
+            }
+            refreshDisplayTitle()
+        }
+
+        override func resignFirstResponder() -> Bool {
+            isRecording = false
+            refreshDisplayTitle()
+            return super.resignFirstResponder()
+        }
+
+        func refreshDisplayTitle() {
+            if isRecording {
+                title = L10n.tr("按下快捷键… (Esc取消)", "Press keys… (Esc)")
+            } else {
+                title = "⌨️ \(formattedDisplay)"
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard isRecording else {
+                super.keyDown(with: event)
+                return
+            }
+            if event.keyCode == 53 { // Esc -> cancel recording
+                isRecording = false
+                refreshDisplayTitle()
+                return
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let carbonMods = CarbonHotKeyFormatter.carbonModifiers(
+                command: flags.contains(.command),
+                option: flags.contains(.option),
+                control: flags.contains(.control),
+                shift: flags.contains(.shift)
+            )
+            let code = UInt32(event.keyCode)
+            guard CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: code, modifiers: carbonMods) else {
+                NSSound.beep()
+                return
+            }
+            isRecording = false
+            refreshDisplayTitle()
+            onRecordShortcut?(code, carbonMods)
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if isRecording {
+                keyDown(with: event)
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
     }
 }
 
@@ -300,6 +416,7 @@ struct SettingsAndOnboardingView: View {
     @State private var customRuleBundleID: String = ""
     @State private var customRuleAppName: String = ""
     @State private var selectedRuleGroupID: UUID?
+    @State private var customExcludedBundleID: String = ""
 
     var body: some View {
         let _ = coordinator.languageRevision
@@ -357,14 +474,20 @@ struct SettingsAndOnboardingView: View {
 
             Group {
                 if onboardingStep == 1 {
+                    let hkText = coordinator.snapshot.triggerConfig.formattedMainHotKeyDisplay
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(L10n.tr("第 1 步：零权限全局快捷键 ⌥Space 已自动就绪", "Step 1: Zero-TCC Global Hotkey ⌥Space is Ready"))
+                            Text(
+                                L10n.tr(
+                                    "第 1 步：零权限全局快捷键 \(hkText) 已自动就绪（可在下方录制自定义组合键）",
+                                    "Step 1: Zero-TCC Global Hotkey \(hkText) is Ready (Customizable Below)"
+                                )
+                            )
                                 .font(.system(size: 12, weight: .semibold))
                             Text(
                                 L10n.tr(
-                                    "即使不授予任何系统隐私权限，您也可以随时按 ⌥Space 或点击右上角菜单栏呼出悬浮面板，且默认不抢占当前前台软件光标与菜单栏。",
-                                    "Even without any privacy permissions, press ⌥Space or click the menu bar icon anytime to summon the floating panel without stealing frontmost app focus."
+                                    "即使不授予任何系统隐私权限，您也可以随时按 \(hkText) 或点击右上角菜单栏呼出悬浮面板，且默认不抢占当前前台软件光标与菜单栏。",
+                                    "Even without any privacy permissions, press \(hkText) or click the menu bar icon anytime to summon the floating panel without stealing frontmost app focus."
                                 )
                             )
                                 .font(.system(size: 11))
@@ -379,19 +502,21 @@ struct SettingsAndOnboardingView: View {
                     }
                 } else if onboardingStep == 2 {
                     #if MAS_SANDBOX
+                    let mainHkText = coordinator.snapshot.triggerConfig.formattedMainHotKeyDisplay
+                    let qjHkText = coordinator.snapshot.triggerConfig.formattedQuickJumpHotKeyDisplay
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(
                                 L10n.tr(
-                                    "第 2 步：配置 6pt Multi-slot 边缘停靠槽位与 ⌃⌥Space Quick Jump",
-                                    "Step 2: Use 6pt Multi-slot Edge Strips & ⌃⌥Space Quick Jump"
+                                    "第 2 步：配置 6pt Multi-slot 边缘停靠槽位与 \(qjHkText) Quick Jump",
+                                    "Step 2: Use 6pt Multi-slot Edge Strips & \(qjHkText) Quick Jump"
                                 )
                             )
                                 .font(.system(size: 12, weight: .semibold))
                             Text(
                                 L10n.tr(
-                                    "App Sandbox 模式下无需申请全局输入监听，可通过 ⌥Space、⌃⌥Space 径向菜单或自有 6pt 屏幕边缘停靠条悬停/拖入唤醒。",
-                                    "In App Sandbox mode, global Input Monitoring is not required — summon via ⌥Space, ⌃⌥Space Quick Jump, or 6pt Multi-slot edge dock strips."
+                                    "App Sandbox 模式下无需申请全局输入监听，可通过 \(mainHkText)、\(qjHkText) 径向菜单或自有 6pt 屏幕边缘停靠条悬停/拖入唤醒。",
+                                    "In App Sandbox mode, global Input Monitoring is not required — summon via \(mainHkText), \(qjHkText) Quick Jump, or 6pt Multi-slot edge dock strips."
                                 )
                             )
                                 .font(.system(size: 11))
@@ -591,23 +716,60 @@ struct SettingsAndOnboardingView: View {
                     .padding(8)
                 }
 
-                GroupBox(L10n.tr("全局快捷键、语言与登录启动", "Global Hotkey, Language & Login")) {
+                GroupBox(L10n.tr("全局快捷键录制、Hold-to-Peek 模式、语言与启动 (Phase 4 F-24)", "Global Hotkey Recorder, Hold-to-Peek, Language & Login (Phase 4 F-24)")) {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(L10n.tr("零权限全局呼出热键：", "Zero-TCC Global Hotkey:"))
+                        HStack(spacing: 8) {
+                            Text(L10n.tr("主悬浮面板全局热键：", "Main Panel Global Hotkey:"))
                                 .font(.system(size: 12, weight: .medium))
-                            Text("⌥Space (Option + Space)")
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+
+                            CarbonShortcutRecorderView(
+                                formattedDisplay: coordinator.snapshot.triggerConfig.formattedMainHotKeyDisplay,
+                                onRecordingStateChanged: { recording in
+                                    coordinator.triggerEngine.setShortcutRecorderSuspended(recording)
+                                }
+                            ) { code, mods in
+                                Task { _ = await coordinator.setMainHotKey(keyCode: code, modifiers: mods) }
+                            }
+                            .frame(width: 168, height: 24)
+                            .help(L10n.tr("点击后直接按下新的组合键以规避与 Raycast / Alfred 等快捷键冲突", "Click and press a new key combination to avoid Raycast / Alfred conflicts"))
+
+                            Button(L10n.tr("恢复默认 (⌥Space)", "Reset (⌥Space)")) {
+                                Task { await coordinator.resetMainHotKeyToDefault() }
+                            }
+                            .controlSize(.mini)
+
+                            if coordinator.snapshot.triggerConfig.hotKeyCode != nil {
+                                Button(L10n.tr("停用", "Disable")) {
+                                    Task { _ = await coordinator.setMainHotKey(keyCode: nil, modifiers: nil) }
+                                }
+                                .controlSize(.mini)
+                            }
+
                             Spacer()
                             statusPill(
                                 coordinator.triggerDiagnostics.isHotKeyRegistered
                                     ? L10n.tr("已激活", "Active")
-                                    : L10n.tr("未注册", "Inactive"),
+                                    : (coordinator.snapshot.triggerConfig.hotKeyCode == nil
+                                        ? L10n.tr("已停用", "Disabled")
+                                        : L10n.tr("未注册 / 快捷键冲突", "Conflict / Inactive")),
                                 color: coordinator.triggerDiagnostics.isHotKeyRegistered ? .green : .orange
                             )
+                        }
+
+                        HStack(spacing: 12) {
+                            Picker(
+                                L10n.tr("快捷键呼出交互模式：", "Hotkey Behavior Mode:"),
+                                selection: Binding(
+                                    get: { coordinator.snapshot.triggerConfig.hotKeyInteractionMode },
+                                    set: { mode in Task { await coordinator.setHotKeyInteractionMode(mode) } }
+                                )
+                            ) {
+                                ForEach(HotKeyInteractionMode.allCases, id: \.self) { mode in
+                                    Text(mode.displayName).tag(mode)
+                                }
+                            }
+                            .frame(maxWidth: 460)
+                            Spacer()
                         }
 
                         HStack(spacing: 16) {
@@ -652,11 +814,11 @@ struct SettingsAndOnboardingView: View {
 
                 GroupBox(L10n.tr("Quick Jump 径向分组快捷菜单 (Phase 2 F-17)", "Quick Jump Radial Group Switcher (Phase 2 F-17)")) {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
+                        HStack(spacing: 8) {
                             Toggle(
                                 L10n.tr(
-                                    "启用零权限 Quick Jump 组合键 ⌃⌥Space (支持数字键 1–9 瞬切)",
-                                    "Enable Zero-TCC Quick Jump Hotkey ⌃⌥Space (Press 1–9 to switch)"
+                                    "启用零权限 Quick Jump 组合键 (数字键 1–9 瞬切)：",
+                                    "Enable Zero-TCC Quick Jump Hotkey (Press 1–9):"
                                 ),
                                 isOn: Binding(
                                     get: { coordinator.snapshot.triggerConfig.quickJumpHotKeyCode != nil },
@@ -664,6 +826,24 @@ struct SettingsAndOnboardingView: View {
                                 )
                             )
                             .font(.system(size: 12))
+
+                            if coordinator.snapshot.triggerConfig.quickJumpHotKeyCode != nil {
+                                CarbonShortcutRecorderView(
+                                    formattedDisplay: coordinator.snapshot.triggerConfig.formattedQuickJumpHotKeyDisplay,
+                                    onRecordingStateChanged: { recording in
+                                        coordinator.triggerEngine.setShortcutRecorderSuspended(recording)
+                                    }
+                                ) { code, mods in
+                                    Task { _ = await coordinator.setQuickJumpCustomHotKey(keyCode: code, modifiers: mods) }
+                                }
+                                .frame(width: 150, height: 24)
+
+                                Button(L10n.tr("默认 (⌃⌥Space)", "Default (⌃⌥Space)")) {
+                                    Task { await coordinator.resetQuickJumpHotKeyToDefault() }
+                                }
+                                .controlSize(.mini)
+                            }
+
                             Spacer()
                             statusPill(
                                 coordinator.triggerDiagnostics.isQuickJumpHotKeyRegistered
@@ -733,13 +913,14 @@ struct SettingsAndOnboardingView: View {
                         }
 
                         if coordinator.snapshot.triggerConfig.enableQuickJumpMiddleClick && coordinator.accessibilityStatus != .granted {
+                            let qjHkLabel = coordinator.snapshot.triggerConfig.formattedQuickJumpHotKeyDisplay
                             HStack(spacing: 6) {
                                 Image(systemName: "info.circle.fill")
                                     .foregroundStyle(.orange)
                                 Text(
                                     L10n.tr(
-                                        "未授予辅助功能权限，已自动安全降级为 ⌃⌥Space 快捷键呼出 Quick Jump（不影响边缘悬停，也不拦截原生鼠标中键）。",
-                                        "Accessibility not granted — safely degraded to ⌃⌥Space hotkey for Quick Jump (edge wake & native middle-click unaffected)."
+                                        "未授予辅助功能权限，已自动安全降级为 \(qjHkLabel) 快捷键呼出 Quick Jump（不影响边缘悬停，也不拦截原生鼠标中键）。",
+                                        "Accessibility not granted — safely degraded to \(qjHkLabel) hotkey for Quick Jump (edge wake & native middle-click unaffected)."
                                     )
                                 )
                                     .font(.system(size: 11))
@@ -755,6 +936,82 @@ struct SettingsAndOnboardingView: View {
                     }
                     .padding(8)
                 }
+
+                #if !MAS_SANDBOX
+                GroupBox(L10n.tr("边缘唤醒免打扰应用黑名单 (Do-Not-Disturb Excluded Apps — Phase 4 F-24)", "Edge-Wake Do-Not-Disturb App Blacklist (Phase 4 F-24)")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            L10n.tr(
+                                "当以下任一应用处于前台（例如游戏、远程桌面、全屏观影播放器）时，自动暂停屏幕边缘悬停与 DragToEdgeWake 防误触，全局快捷键仍可随时呼出。",
+                                "When any listed app is frontmost (e.g. games, remote desktop, media players), screen edge wake & DragToEdgeWake pause automatically while global hotkeys remain active."
+                            )
+                        )
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                        HStack(spacing: 6) {
+                            TextField(
+                                L10n.tr("输入应用 Bundle ID (如 com.valvesoftware.steam)…", "Enter App Bundle ID (e.g. com.valvesoftware.steam)…"),
+                                text: $customExcludedBundleID
+                            )
+                            .textFieldStyle(.roundedBorder)
+
+                            Button(L10n.tr("添加", "Add")) {
+                                let bid = customExcludedBundleID
+                                customExcludedBundleID = ""
+                                Task { await coordinator.addExcludedAppBundleID(bid) }
+                            }
+                            .controlSize(.small)
+                            .disabled(customExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            Menu(L10n.tr("从运行中应用选取…", "From Running Apps…")) {
+                                let runningApps = NSWorkspace.shared.runningApplications.filter {
+                                    $0.activationPolicy == .regular
+                                        && $0.bundleIdentifier != nil
+                                        && $0.bundleIdentifier != Bundle.main.bundleIdentifier
+                                }
+                                ForEach(runningApps, id: \.processIdentifier) { app in
+                                    let bid = app.bundleIdentifier ?? ""
+                                    let name = app.localizedName ?? bid
+                                    Button("\(name) (\(bid))") {
+                                        Task { await coordinator.addExcludedAppBundleID(bid) }
+                                    }
+                                }
+                            }
+                            .controlSize(.small)
+                            .frame(width: 145)
+
+                            Button(L10n.tr("浏览应用程序…", "Browse Apps…")) {
+                                Task { await coordinator.promptAndAddExcludedApplicationBundles() }
+                            }
+                            .controlSize(.small)
+                        }
+
+                        let excludedSorted = coordinator.snapshot.triggerConfig.excludedBundleIDs.sorted()
+                        if excludedSorted.isEmpty {
+                            Text(L10n.tr("当前未配置任何边缘免打扰应用。", "No excluded Do-Not-Disturb apps configured."))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        } else {
+                            ForEach(excludedSorted, id: \.self) { bundleID in
+                                HStack {
+                                    Image(systemName: "moon.zzz.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.orange)
+                                    Text(bundleID)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                    Spacer()
+                                    Button(L10n.tr("移除", "Remove")) {
+                                        Task { await coordinator.removeExcludedAppBundleID(bundleID) }
+                                    }
+                                    .controlSize(.mini)
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+                #endif
             }
             .padding(6)
         }
@@ -782,11 +1039,25 @@ struct SettingsAndOnboardingView: View {
                             .controlSize(.small)
                         }
 
-                        ForEach(coordinator.snapshot.groups) { group in
+                        ForEach(Array(coordinator.snapshot.groups.enumerated()), id: \.element.id) { gIdx, group in
                             let isCurrent = (coordinator.activeGroupID == group.id)
-                            HStack {
-                                Image(systemName: group.symbolName)
-                                    .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                            HStack(spacing: 6) {
+                                Menu {
+                                    ForEach(FolderGroup.curatedSymbolPalette, id: \.self) { symbol in
+                                        Button {
+                                            Task { await coordinator.setGroupSymbol(groupID: group.id, symbolName: symbol) }
+                                        } label: {
+                                            Label(symbol, systemImage: symbol)
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: group.symbolName)
+                                        .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .frame(width: 24)
+                                .help(L10n.tr("更换分组图标", "Change Group Icon"))
+
                                 Text(group.name)
                                     .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
                                 Text(
@@ -798,6 +1069,23 @@ struct SettingsAndOnboardingView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                                 Spacer()
+                                if coordinator.snapshot.groups.count > 1 {
+                                    Button {
+                                        Task { await coordinator.moveGroup(groupID: group.id, offset: -1) }
+                                    } label: {
+                                        Image(systemName: "arrow.up")
+                                    }
+                                    .controlSize(.mini)
+                                    .disabled(gIdx == 0)
+
+                                    Button {
+                                        Task { await coordinator.moveGroup(groupID: group.id, offset: 1) }
+                                    } label: {
+                                        Image(systemName: "arrow.down")
+                                    }
+                                    .controlSize(.mini)
+                                    .disabled(gIdx == coordinator.snapshot.groups.count - 1)
+                                }
                                 Menu(dockModeDisplayLabel(group.preferredDockMode)) {
                                     Section(L10n.tr("边缘滑出抽屉", "Edge Slide-Out Drawer")) {
                                         ForEach(ScreenEdge.allCases, id: \.self) { edge in
@@ -855,13 +1143,24 @@ struct SettingsAndOnboardingView: View {
                                     Image(systemName: brokenReason == nil ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                                         .foregroundStyle(brokenReason == nil ? .green : .orange)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(source.displayName)
-                                            .font(.system(size: 12, weight: .semibold))
+                                        HStack(spacing: 5) {
+                                            Text(source.displayName)
+                                                .font(.system(size: 12, weight: .semibold))
+                                            if source.hasCustomLayoutOverride {
+                                                statusPill(L10n.tr("独立视图/排序", "Custom View/Sort"), color: .blue)
+                                            }
+                                        }
                                         Text(brokenReason ?? source.bookmark.lastKnownPath)
                                             .font(.system(size: 10.5, design: .monospaced))
                                             .foregroundStyle(brokenReason == nil ? Color.secondary : Color.orange)
                                     }
                                     Spacer()
+                                    if source.hasCustomLayoutOverride {
+                                        Button(L10n.tr("重置视图", "Reset View")) {
+                                            Task { await coordinator.clearFolderSourceLayoutOverride(sourceID: source.id) }
+                                        }
+                                        .controlSize(.mini)
+                                    }
                                     if brokenReason != nil {
                                         Button(L10n.tr("重新定位", "Relocate")) {
                                             Task { await coordinator.relinkFolderSource(sourceID: source.id) }
@@ -1019,6 +1318,40 @@ struct SettingsAndOnboardingView: View {
                     }
                     .padding(8)
                 }
+
+                GroupBox(L10n.tr("跨设备脱敏工作台方案导入与导出 (Workspace Profile — Phase 5 F-28)", "Sanitized Cross-Device Workspace Profile Import & Export (Phase 5 F-28)")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            L10n.tr(
+                                "导出方案时会自动剥离设备绑定的二进制安全书签 (bookmarkData) 并将主目录路径脱敏为 ~/ 相对提示，保护隐私且支持多台 Mac 迁移分组拓扑、图标、快捷键、每目录视图/排序记忆与自动切组规则；导入时本机同名目录将自动绑定，缺失目录支持一键重定位。",
+                                "Exporting strips device-bound binary bookmarkData and converts home paths to portable ~/ hints for safe multi-Mac migration of groups, icons, shortcuts, per-folder view/sort memory, and app rules; importing auto-binds matching local folders and marks missing ones for 1-click relocate."
+                            )
+                        )
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            Button(L10n.tr("导出脱敏配置方案 (.json)…", "Export Sanitized Profile (.json)…")) {
+                                coordinator.promptExportWorkspaceProfile()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button(L10n.tr("合并导入方案…", "Merge Import Profile…")) {
+                                Task { await coordinator.promptImportWorkspaceProfile(mode: .merge) }
+                            }
+                            .controlSize(.small)
+
+                            Button(L10n.tr("覆盖替换导入…", "Replace Import Profile…")) {
+                                Task { await coordinator.promptImportWorkspaceProfile(mode: .replace) }
+                            }
+                            .controlSize(.small)
+
+                            Spacer()
+                        }
+                    }
+                    .padding(8)
+                }
             }
             .padding(6)
         }
@@ -1035,8 +1368,8 @@ struct SettingsAndOnboardingView: View {
                             Picker(
                                 L10n.tr("默认视图模式：", "Default View:"),
                                 selection: Binding(
-                                    get: { coordinator.panelModel.viewMode },
-                                    set: { mode in Task { await coordinator.setPanelViewMode(mode) } }
+                                    get: { coordinator.uiPreferences.panelViewMode },
+                                    set: { mode in Task { await coordinator.setGlobalDefaultPanelViewMode(mode) } }
                                 )
                             ) {
                                 ForEach(PanelViewMode.allCases, id: \.self) { mode in
@@ -1048,8 +1381,8 @@ struct SettingsAndOnboardingView: View {
                             Picker(
                                 L10n.tr("网格缩略图尺寸：", "Grid Thumbnails:"),
                                 selection: Binding(
-                                    get: { coordinator.panelModel.thumbnailSizeTier },
-                                    set: { tier in coordinator.setThumbnailSizeTier(tier) }
+                                    get: { coordinator.uiPreferences.thumbnailSizeTier },
+                                    set: { tier in coordinator.setGlobalDefaultThumbnailSizeTier(tier) }
                                 )
                             ) {
                                 ForEach(ThumbnailSizeTier.allCases, id: \.self) { tier in
@@ -1057,6 +1390,22 @@ struct SettingsAndOnboardingView: View {
                                 }
                             }
                             .frame(width: 220)
+                        }
+
+                        HStack(spacing: 16) {
+                            Picker(
+                                L10n.tr("剪贴板截图 ⌘V 默认落盘格式：", "Default ⌘V Clipboard Image Format:"),
+                                selection: Binding(
+                                    get: { coordinator.panelModel.scratchpadDefaultImageFormat },
+                                    set: { fmt in coordinator.setScratchpadDefaultImageFormat(fmt) }
+                                )
+                            ) {
+                                ForEach(ScratchpadImageFormat.allCases, id: \.self) { fmt in
+                                    Text(fmt.displayName).tag(fmt)
+                                }
+                            }
+                            .frame(maxWidth: 380)
+                            Spacer()
                         }
 
                         Toggle(

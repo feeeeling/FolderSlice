@@ -333,6 +333,7 @@ public final class UIPreferencesStore: @unchecked Sendable {
         static let pinWindowLevelMode = "com.folderslice.ui.pinWindowLevelMode"
         static let springLoadDelayMs = "com.folderslice.ui.springLoadDelayMs"
         static let languagePreference = "com.folderslice.ui.languagePreference"
+        static let scratchpadImageFormat = "com.folderslice.ui.scratchpadImageFormat"
     }
 
     private let defaults: UserDefaults
@@ -553,6 +554,20 @@ public final class UIPreferencesStore: @unchecked Sendable {
         set {
             defaults.set(newValue.rawValue, forKey: Keys.languagePreference)
             L10n.preference = newValue
+        }
+    }
+
+    public var scratchpadImageFormat: ScratchpadImageFormat {
+        get {
+            guard let raw = defaults.string(forKey: Keys.scratchpadImageFormat),
+                  let fmt = ScratchpadImageFormat(rawValue: raw)
+            else {
+                return .png
+            }
+            return fmt
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.scratchpadImageFormat)
         }
     }
 }

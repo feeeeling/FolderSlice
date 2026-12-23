@@ -118,6 +118,8 @@ public final class PanelPresentationModel {
     public var renameDraftText: String = ""
 
     public var isLoadingDirectory: Bool = false
+    public var isOutboundDragActive: Bool = false
+    public var isAnyFileDragOverPanel: Bool = false
     public var isInboundDragHovering: Bool = false
     public var hoveredDropFolderNodeID: String?
     public var springLoadingFolderNodeID: String?
@@ -139,12 +141,23 @@ public final class PanelPresentationModel {
     public var creatorToolProgress: Double = 0.0
     public var creatorToolInspectorResult: CreatorToolInspectorPayload?
 
+    // Phase 4 F-24 ~ F-27: Daily-Driver UX Evolution State
+    public var isRecentsModeActive: Bool = false
+    public var formattedMainHotKeyText: String = "⌥Space"
+
+    // Phase 5 F-29 & F-30: Per-Source Layout Memory & Clipboard Scratchpad State
+    public var scratchpadDefaultImageFormat: ScratchpadImageFormat = .png
+    public var clipboardInspectionRevision: UInt64 = 0
+
     // Action closures wired by AppCore
     public var onSearchTextChanged: ((String) -> Void)?
     public var onSetSearchScope: ((SearchScopeMode) -> Void)?
+    public var onToggleRecentsMode: (() -> Void)?
     public var onSelectGroup: ((UUID) -> Void)?
     public var onCreateGroup: ((String) -> Void)?
     public var onRenameGroup: ((UUID, String) -> Void)?
+    public var onSetGroupSymbol: ((UUID, String) -> Void)?
+    public var onMoveGroupOrder: ((UUID, Int) -> Void)?
     public var onDeleteGroup: ((UUID) -> Void)?
 
     public var onSelectSource: ((UUID) -> Void)?
@@ -153,6 +166,8 @@ public final class PanelPresentationModel {
     public var onNavigateUpParentFolder: (() -> Void)?
 
     public var onAddFolderSource: (() -> Void)?
+    public var onAddFolderPreset: ((StandardFolderPreset) -> Void)?
+    public var onDropFoldersToBindGroup: (([URL]) -> Bool)?
     public var onRelinkFolderSource: ((UUID) -> Void)?
     public var onRemoveFolderSource: ((UUID) -> Void)?
 
@@ -195,8 +210,28 @@ public final class PanelPresentationModel {
     public var onCopyFileName: ((FileNode) -> Void)?
     public var onToggleQuickLook: ((FileNode) -> Void)?
     public var onTogglePinNode: ((FileNode) -> Void)?
+    public var onBatchPinNodes: (([FileNode]) -> Void)?
+    public var onDropURLsToPinStrip: (([URL]) -> Bool)?
+    public var onMovePinnedItemOrder: ((UUID, Int) -> Void)?
     public var onUnpinItem: ((UUID) -> Void)?
     public var onRelinkPinnedItem: ((UUID) -> Void)?
+
+    // Phase 4 F-26: Native File Clipboard, Duplicate, Finder Tags & Open With
+    public var onCopyNodesToClipboard: (([FileNode]) -> Void)?
+    public var onPasteFilesFromClipboard: ((Bool) -> Void)?
+    public var onCanPasteFilesFromClipboard: (() -> Bool)?
+    public var onDuplicateNodes: (([FileNode]) -> Void)?
+    public var onToggleFinderTagOnNodes: ((FinderTagColor, [FileNode]) -> Void)?
+    public var onClearFinderTagsOnNodes: (([FileNode]) -> Void)?
+    public var onOpenNodeWithApplication: ((FileNode, URL) -> Void)?
+
+    // Phase 5 F-29 & F-30: Per-Source View/Sort Memory Reset & Clipboard Scratchpad Materialization
+    public var onResetSourceLayoutOverride: ((UUID) -> Void)?
+    public var onInspectClipboardScratchpad: (() -> ClipboardScratchpadInspection)?
+    public var onInspectClipboardCompanionTextCount: (() -> Int?)?
+    public var onMaterializeClipboardImage: ((ScratchpadImageFormat) -> Void)?
+    public var onMaterializeClipboardText: ((ScratchpadTextFormat) -> Void)?
+    public var onSetScratchpadDefaultImageFormat: ((ScratchpadImageFormat) -> Void)?
 
     public var onBeginInlineRename: ((FileNode) -> Void)?
     public var onCommitInlineRename: ((FileNode, String) -> Void)?
@@ -251,6 +286,14 @@ public final class PanelPresentationModel {
             return matched
         }
         return group.sources.first
+    }
+
+    public var activeSourceHasCustomLayoutOverride: Bool {
+        activeSource?.hasCustomLayoutOverride ?? false
+    }
+
+    public func bumpClipboardInspectionRevision() {
+        clipboardInspectionRevision &+= 1
     }
 
     public var activeBrowseDirectoryURL: URL? {
@@ -314,6 +357,52 @@ public final class PanelPresentationModel {
     public func selectSingle(_ nodeID: String) {
         selectedNodeIDs = [nodeID]
         selectedNodeID = nodeID
+    }
+
+    public func selectAllDisplayedNodes() {
+        guard !displayedNodes.isEmpty else { return }
+        selectedNodeIDs = Set(displayedNodes.map(\.id))
+        if selectedNodeID == nil || !selectedNodeIDs.contains(selectedNodeID!) {
+            selectedNodeID = displayedNodes.first?.id
+        }
+    }
+
+    public func clearSelection() {
+        selectedNodeIDs.removeAll()
+        selectedNodeID = nil
+    }
+
+    /// 当 `displayedNodes` 因目录切换、搜索、高级筛选或删除发生变化后，裁剪不在当前可见集内的残留选区并自动修复主焦点锚点。
+    public func pruneSelectionToDisplayedNodes() {
+        guard !selectedNodeIDs.isEmpty else {
+            if selectedNodeID != nil {
+                selectedNodeID = nil
+            }
+            return
+        }
+        let visibleIDSet = Set(displayedNodes.map(\.id))
+        let pruned = selectedNodeIDs.intersection(visibleIDSet)
+        if pruned.isEmpty {
+            selectedNodeIDs.removeAll()
+            selectedNodeID = nil
+            return
+        }
+        selectedNodeIDs = pruned
+        if let anchor = selectedNodeID, pruned.contains(anchor) {
+            return
+        }
+        selectedNodeID = displayedNodes.first(where: { pruned.contains($0.id) })?.id
+    }
+
+    public var selectedDisplayedNodes: [FileNode] {
+        guard !selectedNodeIDs.isEmpty else { return [] }
+        return displayedNodes.filter { selectedNodeIDs.contains($0.id) }
+    }
+
+    public var selectedTotalFileBytes: Int64 {
+        selectedDisplayedNodes.reduce(0) { acc, node in
+            (node.isDirectory && !node.isPackage) ? acc : (acc + max(0, node.fileSize))
+        }
     }
 
     public func handleRowClick(for nodeID: String, modifiers: NSEvent.ModifierFlags) {

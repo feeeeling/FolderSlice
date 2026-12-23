@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 set -euo pipefail
 
-# Phase 3 (v1.1.0) Direct Distribution 发布打包、深度签名、DMG 制作、Apple Notarization 与 Appcast 生成流水线
+# Phase 5 (v1.3.0) Direct Distribution 发布打包、深度签名、DMG 制作、Apple Notarization 与 Appcast 生成流水线
 # 支持两种模式：
 #   1. 正式公证发布：CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_KEYCHAIN_PROFILE="AC_NOTARY_PROFILE" SPARKLE_PUBLIC_ED_KEY="..." ./scripts/build-release-dmg.sh
 #   2. 本地 / Mac VM 构建（无开发者证书时自动降级为一致 Ad-hoc + Hardened Runtime 签名）：./scripts/build-release-dmg.sh
@@ -16,6 +16,7 @@ NOTARY_KEYCHAIN_PROFILE="${NOTARY_KEYCHAIN_PROFILE:-}"
 SPARKLE_FEED_URL="${SPARKLE_FEED_URL:-https://updates.folderslice.app/appcast.xml}"
 SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-REPLACE_WITH_SPARKLE_ED25519_PUBLIC_KEY_BASE64}"
 SKIP_UNIT_TESTS="${SKIP_UNIT_TESTS:-0}"
+INCLUDE_VM_ARCHIVE="${INCLUDE_VM_ARCHIVE:-0}"
 
 if [[ "${SKIP_UNIT_TESTS}" != "1" ]]; then
   echo "==> [1/6] Running FolderSliceCore Swift 6 strict-concurrency unit tests..."
@@ -40,9 +41,9 @@ BUILD_NUM="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${BUILT_APP}/C
 mkdir -p "${DIST_DIR}"
 STAGE_APP="${DIST_DIR}/FolderSlice.app"
 DMG_PATH="${DIST_DIR}/FolderSlice-v${VERSION}.dmg"
-VM_ZIP_PATH="${DIST_DIR}/FolderSlice-Phase3-VM.zip"
+VM_ZIP_PATH="${DIST_DIR}/FolderSlice-Phase5-VM.zip"
 
-rm -rf "${STAGE_APP}" "${DIST_DIR}"/FolderSlice-v*.dmg "${VM_ZIP_PATH}" "${DIST_DIR}/FolderSlice-Phase2-VM.zip" "${DIST_DIR}/FolderSlice-Phase1-VM.zip"
+rm -rf "${STAGE_APP}" "${DIST_DIR}"/FolderSlice-v*.dmg(N) "${DIST_DIR}"/FolderSlice-Phase*-VM.zip(N)
 ditto "${BUILT_APP}" "${STAGE_APP}"
 
 echo "==> [3/6] Inside-out Hardened Runtime signing (identity: ${CODESIGN_IDENTITY})..."
@@ -86,24 +87,48 @@ if [[ -n "${NOTARY_KEYCHAIN_PROFILE}" && "${CODESIGN_IDENTITY}" != "-" ]]; then
   xcrun stapler staple "${STAGE_APP}"
 fi
 
-echo "==> [5/6] Creating distributable DMG (${DMG_PATH}) & VM ZIP archive from signed/stapled .app..."
+echo "==> [5/6] Creating distributable DMG (${DMG_PATH}) from signed/stapled .app..."
 DMG_CONTENT_DIR="${DMG_STAGING}/dmg-root"
 mkdir -p "${DMG_CONTENT_DIR}"
 ditto "${STAGE_APP}" "${DMG_CONTENT_DIR}/FolderSlice.app"
 ln -s /Applications "${DMG_CONTENT_DIR}/Applications"
 
-hdiutil create \
-  -volname "Folder Slice v${VERSION}" \
-  -srcfolder "${DMG_CONTENT_DIR}" \
-  -ov \
-  -format UDZO \
-  "${DMG_PATH}" >/dev/null
+if [[ -s "${STAGE_APP}/Contents/Resources/AppIcon.icns" ]]; then
+  cp "${STAGE_APP}/Contents/Resources/AppIcon.icns" "${DMG_CONTENT_DIR}/.VolumeIcon.icns"
+  if xcrun -f SetFile >/dev/null 2>&1; then
+    xcrun SetFile -c icnC "${DMG_CONTENT_DIR}/.VolumeIcon.icns" || true
+    xcrun SetFile -a C "${DMG_CONTENT_DIR}" || true
+  fi
+fi
+
+# Retry up to 3 times to guard against transient mds/Spotlight 'Resource busy' on macos-15 CI runners
+DMG_CREATE_OK=0
+for attempt in 1 2 3; do
+  if hdiutil create \
+    -volname "Folder Slice v${VERSION}" \
+    -srcfolder "${DMG_CONTENT_DIR}" \
+    -ov \
+    -format UDZO \
+    "${DMG_PATH}" >/dev/null; then
+    DMG_CREATE_OK=1
+    break
+  fi
+  echo "    Warning: hdiutil create attempt ${attempt} failed (transient volume busy), retrying in 2s..." >&2
+  rm -f "${DMG_PATH}"
+  sleep 2
+done
+if [[ "${DMG_CREATE_OK}" != "1" ]]; then
+  echo "ERROR: Failed to create DMG at ${DMG_PATH} after 3 attempts." >&2
+  exit 1
+fi
 
 if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
   codesign --force --timestamp --sign "${CODESIGN_IDENTITY}" "${DMG_PATH}"
 fi
 
-ditto -c -k --sequesterRsrc --keepParent "${STAGE_APP}" "${VM_ZIP_PATH}"
+if [[ "${INCLUDE_VM_ARCHIVE}" == "1" ]]; then
+  ditto -c -k --sequesterRsrc --keepParent "${STAGE_APP}" "${VM_ZIP_PATH}"
+fi
 
 if [[ -n "${NOTARY_KEYCHAIN_PROFILE}" && "${CODESIGN_IDENTITY}" != "-" ]]; then
   echo "    Submitting ${DMG_PATH} to Apple Notarization & stapling ticket onto DMG..."
@@ -172,8 +197,10 @@ fi
 REQUIRE_NOTARIZED="${REQUIRE_NOTARIZED_FLAG}" "${ROOT_DIR}/scripts/verify-release-gatekeeper.sh" "${STAGE_APP}" "${DMG_PATH}"
 
 echo ""
-echo "Phase 3 Release (v${VERSION}, Build ${BUILD_NUM}) artifacts ready:"
+echo "Phase 5 Release (v${VERSION}, Build ${BUILD_NUM}) artifacts ready:"
 echo "  App Bundle : ${STAGE_APP}"
 echo "  Direct DMG : ${DMG_PATH}"
-echo "  VM Archive : ${VM_ZIP_PATH}"
+if [[ "${INCLUDE_VM_ARCHIVE}" == "1" ]]; then
+  echo "  VM Archive : ${VM_ZIP_PATH}"
+fi
 echo "  Appcast    : ${DIST_DIR}/appcast.xml"

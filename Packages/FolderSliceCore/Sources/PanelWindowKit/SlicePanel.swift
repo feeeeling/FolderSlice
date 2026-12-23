@@ -35,6 +35,13 @@ public final class SlicePanel: NSPanel {
     public var onCloseWindowShortcutPressed: (() -> Void)?
     public var onShowContextMenuForSelectedNodePressed: (() -> Void)?
     public var onCycleGroupShortcutPressed: ((Bool) -> Void)?
+    // Phase 4 F-26: File Clipboard (⌘C / ⌘V / ⌥⌘V), Select All (⌘A), Duplicate (⌘D) & Finder Color Tag Shortcuts (⌃0..⌃7)
+    public var onSelectAllNodesPressed: (() -> Void)?
+    public var onCopySelectedNodesPressed: (() -> Void)?
+    public var onPasteFilesPressed: ((Bool) -> Void)?
+    public var onDuplicateSelectedNodesPressed: (() -> Void)?
+    public var onToggleFinderTagShortcutPressed: ((FinderTagColor?) -> Void)?
+    public var onWillPresentContextMenu: (() -> Void)?
 
     public override var canBecomeKey: Bool {
         allowKeyFocus
@@ -67,6 +74,9 @@ public final class SlicePanel: NSPanel {
     }
 
     public override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            onWillPresentContextMenu?()
+        }
         if event.type == .leftMouseDown, !allowKeyFocus {
             if shouldPromoteToKeyFocus(forWindowPoint: event.locationInWindow) {
                 allowKeyFocus = true
@@ -200,7 +210,8 @@ public final class SlicePanel: NSPanel {
             }
 
             // LSUIElement + .nonactivatingPanel 模式下系统顶部菜单栏归属原前台应用，
-            // 显式路由标准编辑快捷键至当前活跃 NSTextView Field Editor，确保 ⌘A/⌘C/⌘V/⌘X/⌘Z 100% 可用且零焦点抢占。
+            // 显式路由标准编辑快捷键至当前活跃 NSTextView Field Editor，确保 ⌘A/⌘C/⌘V/⌘X/⌘Z 100% 可用且零焦点抢占；
+            // 当焦点处于文件列表导航态（非 NSTextView 编辑）时，路由为原生文件全选/拷贝文件/粘贴文件/创建副本。
             if let textView = firstResponder as? NSTextView {
                 switch key {
                 case "a":
@@ -221,6 +232,28 @@ public final class SlicePanel: NSPanel {
                 default:
                     break
                 }
+            } else if !isInlineRenaming {
+                switch key {
+                case "a":
+                    onSelectAllNodesPressed?()
+                    return true
+                case "c":
+                    onCopySelectedNodesPressed?()
+                    return true
+                case "v":
+                    onPasteFilesPressed?(false)
+                    return true
+                case "d":
+                    onDuplicateSelectedNodesPressed?()
+                    return true
+                default:
+                    break
+                }
+            }
+        } else if normalizedFlags == [.command, .option] {
+            if key == "v", !(firstResponder is NSTextView), !isInlineRenaming {
+                onPasteFilesPressed?(true)
+                return true
             }
         } else if normalizedFlags == [.command, .shift] {
             if key == "n", !isInlineRenaming {
@@ -238,9 +271,22 @@ public final class SlicePanel: NSPanel {
                 textView.undoManager?.redo()
                 return true
             }
-        } else if normalizedFlags == [.control], event.keyCode == 48, !isInlineRenaming {
-            onCycleGroupShortcutPressed?(true)
-            return true
+        } else if normalizedFlags == [.control], !isInlineRenaming {
+            if event.keyCode == 48 {
+                onCycleGroupShortcutPressed?(true)
+                return true
+            }
+            if !(firstResponder is NSTextView) {
+                if key == "0" {
+                    onToggleFinderTagShortcutPressed?(nil)
+                    return true
+                }
+                if let digit = key.first?.wholeNumberValue, (1 ... 7).contains(digit) {
+                    let ordered = FinderTagColor.displayOrdered
+                    onToggleFinderTagShortcutPressed?(ordered[digit - 1])
+                    return true
+                }
+            }
         } else if normalizedFlags == [.control, .shift], event.keyCode == 48, !isInlineRenaming {
             onCycleGroupShortcutPressed?(false)
             return true
@@ -281,6 +327,7 @@ public final class SlicePanel: NSPanel {
 @MainActor
 public final class PanelMaterialContainerView: NSVisualEffectView {
     public var onPointerHoverChanged: ((Bool) -> Void)?
+    public var onAnyFileDragOverPanelChanged: ((Bool) -> Void)?
     public var onInboundDragHoverChanged: ((Bool) -> Void)?
     public var onInboundDragSessionConcluded: ((Bool) -> Void)?
     public var onEvaluateInboundDragOperation: (([URL], NSEvent.ModifierFlags, NSDragOperation) -> NSDragOperation)?
@@ -348,6 +395,7 @@ public final class PanelMaterialContainerView: NSVisualEffectView {
         didCommitDropDuringCurrentSession = false
         onPointerHoverChanged?(true)
         let urls = Self.extractFileURLs(from: sender.draggingPasteboard)
+        onAnyFileDragOverPanelChanged?(!urls.isEmpty)
         guard !urls.isEmpty else {
             onInboundDragHoverChanged?(false)
             return []
@@ -365,6 +413,7 @@ public final class PanelMaterialContainerView: NSVisualEffectView {
     public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         onPointerHoverChanged?(true)
         let urls = Self.extractFileURLs(from: sender.draggingPasteboard)
+        onAnyFileDragOverPanelChanged?(!urls.isEmpty)
         guard !urls.isEmpty else {
             onInboundDragHoverChanged?(false)
             return []
@@ -388,12 +437,14 @@ public final class PanelMaterialContainerView: NSVisualEffectView {
         // 若指针仍位于 SlicePanel 窗口内部且左键仍在拖拽（例如移入子文件夹卡片或顶部分组 Tab 的子级 NSDraggingDestination），
         // 绝不能误终止弹簧加载会话（保留 sessionOriginDirectoryURL 供取消时回退）！
         if !stillInsideWindow || !isMouseStillDragging {
+            onAnyFileDragOverPanelChanged?(false)
             onInboundDragHoverChanged?(false)
             onInboundDragSessionConcluded?(false)
         }
     }
 
     public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        onAnyFileDragOverPanelChanged?(false)
         onInboundDragHoverChanged?(false)
         let stillInside = window.map { $0.frame.contains(NSEvent.mouseLocation) } ?? false
         onPointerHoverChanged?(stillInside)
@@ -412,6 +463,7 @@ public final class PanelMaterialContainerView: NSVisualEffectView {
     public override func draggingEnded(_: any NSDraggingInfo) {
         let stillInside = window.map { $0.frame.contains(NSEvent.mouseLocation) } ?? false
         onPointerHoverChanged?(stillInside)
+        onAnyFileDragOverPanelChanged?(false)
         onInboundDragHoverChanged?(false)
         if !didCommitDropDuringCurrentSession {
             onInboundDragSessionConcluded?(false)

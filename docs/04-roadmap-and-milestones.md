@@ -33,6 +33,14 @@
 | 21 | 本地图片压缩/格式转换、本地 OCR、音视频快捷处理 | **P2** | `Phase 3` | `CreatorToolsKit` |
 | 22 | VoiceOver 无障碍完善、多语言本地化与性能深度调优 | **P1** | `Phase 3` | `PanelWindowKit` / `AppCore` |
 | 23 | Mac App Store (`MAS Lite`) 沙盒受限分支评估 | **P2** | `Phase 3` | `SystemPermissionsKit` |
+| 24 | 自定义全局热键录制、`Hold-to-Peek` / `Smart Hybrid` 模式与免打扰应用黑名单 UI | **P1** | `Phase 4` | `TriggerEngine` / `AppCore` / `StorageSettingsKit` |
+| 25 | 零摩擦目录挂载（空面板拖入目录直绑 + 常用目录预设）、置顶栏 Drag-to-Pin、分组图标与排序定制 | **P1** | `Phase 4` | `PanelWindowKit` / `AppCore` |
+| 26 | 原生文件剪贴板（`⌘C`/`⌘V`/`⌥⌘V`/`⌘D`/`⌘A`）、Finder 7 色标签读写与「打开方式」生态联动 | **P1** | `Phase 4` | `DragDropKit` / `PanelWindowKit` / `AppCore` |
+| 27 | 跨源「最近修改 (Recents)」一键智能聚合视图与底部多选批处理状态栏 | **P1** | `Phase 4` | `FileIndexEngine` / `PanelWindowKit` / `AppCore` |
+| 28 | 跨设备脱敏工作台配置方案导入与导出（`SanitizedWorkspaceProfile`） | **P1** | `Phase 5` | `StorageSettingsKit` / `AppCore` |
+| 29 | 按目录独立记忆排序、视图模式与缩略图尺寸（Per-Source View & Sort Memory） | **P1** | `Phase 5` | `StorageSettingsKit` / `PanelWindowKit` / `AppCore` |
+| 30 | 剪贴板临时贴纸槽（Clipboard Scratchpad 内存截图/图片/文本离线落盘与智能 `⌘V`） | **P1** | `Phase 5` | `CreatorToolsKit` / `DragDropKit` / `PanelWindowKit` / `AppCore` |
+| 31 | macOS 系统「服务 (`NSServices`)」与 `folderslice://` 自动化 URL Scheme 生态联动 | **P1** | `Phase 5` | `StorageSettingsKit` / `AppCore` / `FolderSlice` App Target |
 
 ---
 

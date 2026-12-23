@@ -20,9 +20,10 @@ xcodebuild \
   build
 
 APP_PATH="${DERIVED_DIR}/Build/Products/${CONFIG}/FolderSlice.app"
+VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${APP_PATH}/Contents/Info.plist")"
 mkdir -p "${DIST_DIR}"
 STAGE_APP="${DIST_DIR}/FolderSlice.app"
-rm -rf "${STAGE_APP}" "${DIST_DIR}/FolderSlice-Phase3-VM.zip" "${DIST_DIR}/FolderSlice-Phase2-VM.zip" "${DIST_DIR}/FolderSlice-Phase1-VM.zip"
+rm -rf "${STAGE_APP}" "${DIST_DIR}"/FolderSlice-Phase*-VM.zip(N)
 ditto "${APP_PATH}" "${STAGE_APP}"
 
 echo "==> [3/4] Inside-out Hardened Runtime signing for Sparkle.framework & FolderSlice.app..."
@@ -50,12 +51,12 @@ codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" \
   --sign "${CODESIGN_IDENTITY}" \
   "${STAGE_APP}"
 
-ditto -c -k --sequesterRsrc --keepParent "${STAGE_APP}" "${DIST_DIR}/FolderSlice-Phase3-VM.zip"
+ditto -c -k --sequesterRsrc --keepParent "${STAGE_APP}" "${DIST_DIR}/FolderSlice-Phase5-VM.zip"
 
 echo "==> [4/4] Verifying code signature, Hardened Runtime & minimal Entitlements..."
 REQUIRE_NOTARIZED=0 "${ROOT_DIR}/scripts/verify-release-gatekeeper.sh" "${STAGE_APP}"
 
 echo ""
-echo "Ready for Mac VM testing (Phase 3 v1.1.0):"
+echo "Ready for Mac VM testing (Phase 5 v${VERSION}):"
 echo "  App Bundle : ${STAGE_APP}"
-echo "  VM Archive : ${DIST_DIR}/FolderSlice-Phase3-VM.zip"
+echo "  VM Archive : ${DIST_DIR}/FolderSlice-Phase5-VM.zip"

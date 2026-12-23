@@ -13,7 +13,8 @@ public final class CarbonHotKeyRegistrar {
     private static let hotKeySignature: OSType = 0x4653_4C43 // 'FSLC'
 
     private final class HandlerBox {
-        var handlers: [UInt32: @MainActor () -> Void] = [:]
+        var pressedHandlers: [UInt32: @MainActor () -> Void] = [:]
+        var releasedHandlers: [UInt32: @MainActor () -> Void] = [:]
     }
 
     private let logger = Logger(subsystem: "com.folderslice.app", category: "CarbonHotKey")
@@ -34,16 +35,24 @@ public final class CarbonHotKeyRegistrar {
     public func register(
         keyCode: UInt32,
         modifiers: UInt32,
-        onPressed: @escaping @MainActor () -> Void
+        onPressed: @escaping @MainActor () -> Void,
+        onReleased: (@MainActor () -> Void)? = nil
     ) -> Result<Void, TriggerEngineError> {
-        register(slot: .mainPanel, keyCode: keyCode, modifiers: modifiers, onPressed: onPressed)
+        register(
+            slot: .mainPanel,
+            keyCode: keyCode,
+            modifiers: modifiers,
+            onPressed: onPressed,
+            onReleased: onReleased
+        )
     }
 
     public func register(
         slot: Slot,
         keyCode: UInt32,
         modifiers: UInt32,
-        onPressed: @escaping @MainActor () -> Void
+        onPressed: @escaping @MainActor () -> Void,
+        onReleased: (@MainActor () -> Void)? = nil
     ) -> Result<Void, TriggerEngineError> {
         unregister(slot: slot)
 
@@ -73,7 +82,12 @@ public final class CarbonHotKeyRegistrar {
             return .failure(.hotKeyRegistrationFailed(registerStatus))
         }
 
-        box.handlers[slot.rawValue] = onPressed
+        box.pressedHandlers[slot.rawValue] = onPressed
+        if let onReleased {
+            box.releasedHandlers[slot.rawValue] = onReleased
+        } else {
+            box.releasedHandlers.removeValue(forKey: slot.rawValue)
+        }
         hotKeyRefs[slot.rawValue] = registeredRef
         return .success(())
     }
@@ -84,7 +98,8 @@ public final class CarbonHotKeyRegistrar {
         }
         if let ptr = handlerBoxPtr {
             let box = Unmanaged<HandlerBox>.fromOpaque(ptr).takeUnretainedValue()
-            box.handlers.removeValue(forKey: slot.rawValue)
+            box.pressedHandlers.removeValue(forKey: slot.rawValue)
+            box.releasedHandlers.removeValue(forKey: slot.rawValue)
         }
         tearDownHandlerIfNoSlotsRemain()
     }
@@ -96,7 +111,8 @@ public final class CarbonHotKeyRegistrar {
         hotKeyRefs.removeAll()
         if let ptr = handlerBoxPtr {
             let box = Unmanaged<HandlerBox>.fromOpaque(ptr).takeUnretainedValue()
-            box.handlers.removeAll()
+            box.pressedHandlers.removeAll()
+            box.releasedHandlers.removeAll()
         }
         tearDownHandlerIfNoSlotsRemain()
     }
@@ -109,10 +125,16 @@ public final class CarbonHotKeyRegistrar {
         let box = HandlerBox()
         let retainedPtr = Unmanaged.passRetained(box).toOpaque()
 
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var eventTypes: [EventTypeSpec] = [
+            EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyPressed)
+            ),
+            EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyReleased)
+            ),
+        ]
 
         let callback: EventHandlerUPP = { _, eventRef, userData in
             guard let eventRef, let userData else {
@@ -135,22 +157,30 @@ public final class CarbonHotKeyRegistrar {
             }
 
             let slotID = incomingID.id
+            let eventKind = GetEventKind(eventRef)
+            let isReleased = (eventKind == UInt32(kEventHotKeyReleased))
             let handlerBox = Unmanaged<HandlerBox>.fromOpaque(userData).takeUnretainedValue()
             Task { @MainActor in
-                handlerBox.handlers[slotID]?()
+                if isReleased {
+                    handlerBox.releasedHandlers[slotID]?()
+                } else {
+                    handlerBox.pressedHandlers[slotID]?()
+                }
             }
             return noErr
         }
 
         var installedHandler: EventHandlerRef?
-        let installStatus = InstallEventHandler(
-            GetApplicationEventTarget(),
-            callback,
-            1,
-            &eventType,
-            retainedPtr,
-            &installedHandler
-        )
+        let installStatus = eventTypes.withUnsafeMutableBufferPointer { buffer in
+            InstallEventHandler(
+                GetApplicationEventTarget(),
+                callback,
+                buffer.count,
+                buffer.baseAddress,
+                retainedPtr,
+                &installedHandler
+            )
+        }
 
         guard installStatus == noErr, let installedHandler else {
             Unmanaged<HandlerBox>.fromOpaque(retainedPtr).release()

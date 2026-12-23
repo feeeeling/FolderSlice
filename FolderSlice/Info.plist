@@ -68,5 +68,76 @@
     <integer>86400</integer>
     <key>SUAllowsAutomaticUpdates</key>
     <true/>
+
+    <!-- Phase 5 F-31: folderslice:// 本地自动化 URL Scheme -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>com.folderslice.app.urlscheme</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>folderslice</string>
+            </array>
+        </dict>
+    </array>
+
+    <!-- Phase 5 F-31: macOS 系统「服务 (Services)」生态联动（Finder / Safari / Preview 右键直达） -->
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>固定到文件夹夹置顶栏 (Pin to Folder Slice)</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>pinToFolderSliceService</string>
+            <key>NSPortName</key>
+            <string>FolderSlice</string>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.item</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>挂载目录到文件夹夹 (Add Folder to Folder Slice)</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>bindFolderToFolderSliceService</string>
+            <key>NSPortName</key>
+            <string>FolderSlice</string>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.folder</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>保存到文件夹夹贴纸槽 (Save to Folder Slice Scratchpad)</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>saveToFolderSliceScratchpadService</string>
+            <key>NSPortName</key>
+            <string>FolderSlice</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.png</string>
+                <string>public.tiff</string>
+                <string>public.jpeg</string>
+                <string>NSTIFFPboardType</string>
+                <string>public.plain-text</string>
+                <string>public.utf8-plain-text</string>
+                <string>NSStringPboardType</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

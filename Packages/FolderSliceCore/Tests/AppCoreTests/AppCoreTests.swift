@@ -2,6 +2,7 @@ import AppCore
 import AppKit
 import FileIndexEngine
 import Foundation
+import os
 import PanelWindowKit
 import StorageSettingsKit
 import SystemPermissionsKit
@@ -127,8 +128,13 @@ struct AppCoreTests {
     @Test("Future schemaVersion boots AppCoordinator in read-only safe default mode without clobbering user config")
     @MainActor
     func futureSchemaBootsReadOnlySafeDefaultMode() async throws {
-        defer { L10n.preference = .system }
-        L10n.preference = .zhHans
+        try await L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try await runFutureSchemaBootsReadOnlySafeDefaultMode()
+        }
+    }
+
+    @MainActor
+    private func runFutureSchemaBootsReadOnlySafeDefaultMode() async throws {
         let sandboxRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("FolderSliceFutureSchemaAppCore_\(UUID().uuidString)", isDirectory: true)
         let supportDir = sandboxRoot.appendingPathComponent("AppSupport", isDirectory: true)
@@ -249,8 +255,11 @@ struct AppCoreTests {
 
             // User clicks "保留两者 (.keepBoth)" on the inline conflict card
             coordinator1.resolvePendingDropConflict(with: .keepBoth)
-            try? await Task.sleep(for: .milliseconds(100))
             let copyURL = studioDir.appendingPathComponent("design_spec_final (2).pdf")
+            for _ in 0 ..< 150 where !coordinator1.isIdleForTesting || !FileManager.default.fileExists(atPath: copyURL.path) || coordinator1.panelModel.pendingDropConflict != nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(coordinator1.isIdleForTesting == true)
             #expect(FileManager.default.fileExists(atPath: copyURL.path))
             #expect(try String(contentsOf: renamedURL, encoding: .utf8) == "pdf_v1")
             #expect(try String(contentsOf: copyURL, encoding: .utf8) == "pdf_v2_incoming")
@@ -345,8 +354,12 @@ struct AppCoreTests {
         // 2. Direct drop onto non-active Group A tab delivers file into Group A's GroupAInbox directory!
         let droppedOnTab = coordinator.panelModel.onInboundFilesDroppedIntoGroup?(groupAID, [incomingFile], [.option])
         #expect(droppedOnTab == true)
-        try? await Task.sleep(for: .milliseconds(120))
-        #expect(FileManager.default.fileExists(atPath: groupADedicatedDir.appendingPathComponent("dropped_onto_tab.txt").path))
+        let tabDropDestURL = groupADedicatedDir.appendingPathComponent("dropped_onto_tab.txt")
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || !FileManager.default.fileExists(atPath: tabDropDestURL.path) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinator.isIdleForTesting == true)
+        #expect(FileManager.default.fileExists(atPath: tabDropDestURL.path))
 
         // 3. Switch back to Group B, open Spacebar preview on hero_banner.png, then delete file & verify live preview teardown + ghost pin detection
         await coordinator.switchActiveGroup(to: groupB.id, reason: .userManualSelect)
@@ -355,11 +368,14 @@ struct AppCoreTests {
         #expect(coordinator.panelController.previewHostController.isVisible == true)
         #expect(coordinator.panelController.focusMode == .explicitKeyNavigation)
 
+        let groupBPinID = try #require(coordinator.panelModel.activeGroup?.pinnedItems.first?.id)
         try FileManager.default.removeItem(at: pinnedAssetURL)
         coordinator.panelModel.onReloadDirectoryRequested?()
-        try? await Task.sleep(for: .milliseconds(120))
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || coordinator.panelController.previewHostController.isVisible || coordinator.panelModel.brokenPinnedReasons[groupBPinID] == nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinator.isIdleForTesting == true)
 
-        let groupBPinID = try #require(coordinator.panelModel.activeGroup?.pinnedItems.first?.id)
         #expect(coordinator.panelController.previewHostController.isVisible == false)
         #expect(coordinator.panelController.focusMode == .passiveNonActivating)
         #expect(coordinator.panelModel.brokenPinnedReasons[groupBPinID] != nil)
@@ -485,7 +501,13 @@ struct AppCoreTests {
     @Test("Phase 3 E2E (F-21 & F-22): Lazy CreatorToolsKit idle budget (<60MB & <50ms wake), offline WebP + OCR UI orchestration, and live zh-Hans/en localization")
     @MainActor
     func phase3LazyCreatorToolsPerformanceBudgetAndBilingualE2E() async throws {
-        defer { L10n.preference = .system }
+        try await L10n.withIsolatedLanguageScope(initial: .system) {
+            try await runPhase3LazyCreatorToolsPerformanceBudgetAndBilingualE2E()
+        }
+    }
+
+    @MainActor
+    private func runPhase3LazyCreatorToolsPerformanceBudgetAndBilingualE2E() async throws {
 
         let sandboxRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("FolderSlicePhase3E2E_\(UUID().uuidString)", isDirectory: true)
@@ -567,6 +589,702 @@ struct AppCoreTests {
 
         coordinator.panelController.hidePanel(animated: false)
         await coordinator.shutdown()
+    }
+
+    @Test("Phase 4 E2E (F-24 ~ F-27): Custom Hotkeys & Hold-to-Peek / Smart Hybrid (with mid-drag deferral), Excluded DND Apps, Empty-Group Folder Drop & Drag-to-Pin, File Clipboard (⌘C/⌘V/⌥⌘V) + Finder Tags, and Cross-Source Recents")
+    @MainActor
+    func phase4DailyDriverProductEvolutionEndToEnd() async throws {
+        try await L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try await runPhase4DailyDriverProductEvolutionEndToEnd()
+        }
+    }
+
+    @MainActor
+    private func runPhase4DailyDriverProductEvolutionEndToEnd() async throws {
+
+        let sandboxRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePhase4E2E_\(UUID().uuidString)", isDirectory: true)
+        let supportDir = sandboxRoot.appendingPathComponent("AppSupport", isDirectory: true)
+        let cachesDir = sandboxRoot.appendingPathComponent("Caches", isDirectory: true)
+        let dirInbox = sandboxRoot.appendingPathComponent("Inbox", isDirectory: true)
+        let dirArchive = sandboxRoot.appendingPathComponent("Archive", isDirectory: true)
+        let protectedPkg = sandboxRoot.appendingPathComponent("Timeline.fcpbundle", isDirectory: true)
+
+        for dir in [supportDir, cachesDir, dirInbox, dirArchive, protectedPkg] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: sandboxRoot) }
+
+        let baseDate = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
+        let olderInInbox = dirInbox.appendingPathComponent("draft_brief.md")
+        let newestInArchive = dirArchive.appendingPathComponent("final_cut_4k.mp4")
+        try Data("# brief".utf8).write(to: olderInInbox)
+        try Data("mp4_bytes".utf8).write(to: newestInArchive)
+        try FileManager.default.setAttributes([.modificationDate: baseDate.addingTimeInterval(-600)], ofItemAtPath: olderInInbox.path)
+        try FileManager.default.setAttributes([.modificationDate: baseDate], ofItemAtPath: newestInArchive.path)
+
+        let suiteName = "com.folderslice.tests.phase4e2e.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+        let prefs = UIPreferencesStore(defaults: isolatedDefaults)
+        prefs.hasCompletedOnboarding = true
+
+        let isolatedBoard = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.e2eboard.\(UUID().uuidString)"))
+        defer { isolatedBoard.releaseGlobally() }
+
+        let storage = AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir)
+        let coordinator = AppCoordinator(storageManager: storage, uiPreferences: prefs)
+        coordinator.fileClipboardPasteboard = isolatedBoard
+
+        try await coordinator.bootstrap()
+
+        // 1. F-24 Custom Global Hotkey validation, cross-slot conflict guard, formatting & Excluded DND App Blacklist
+        let rejectedBareKey = await coordinator.setMainHotKey(keyCode: 0, modifiers: 0) // bare 'A' rejected
+        #expect(rejectedBareKey == false)
+        #expect(coordinator.panelModel.formattedMainHotKeyText == "⌥Space")
+
+        // Cross-slot self-conflict: setting Main Panel hotkey equal to Quick Jump hotkey (⌃⌥Space) MUST be rejected and keep ⌥Space!
+        await coordinator.resetQuickJumpHotKeyToDefault()
+        let rejectedCrossSlot = await coordinator.setMainHotKey(
+            keyCode: TriggerConfig.defaultQuickJumpHotKeyCode,
+            modifiers: TriggerConfig.defaultQuickJumpHotKeyModifiers
+        )
+        #expect(rejectedCrossSlot == false)
+        #expect(coordinator.panelModel.formattedMainHotKeyText == "⌥Space")
+        #expect(coordinator.panelModel.statusBannerMessage?.contains("冲突") == true)
+
+        let cmdShiftMods = CarbonHotKeyFormatter.carbonModifiers(command: true, option: false, control: false, shift: true)
+        _ = await coordinator.setMainHotKey(keyCode: 3, modifiers: cmdShiftMods) // ⇧⌘F
+        #expect(coordinator.panelModel.formattedMainHotKeyText == "⇧⌘F")
+        await coordinator.resetMainHotKeyToDefault()
+        #expect(coordinator.panelModel.formattedMainHotKeyText == "⌥Space")
+
+        await coordinator.addExcludedAppBundleID("com.folderslice.app") // self ignored
+        #expect(coordinator.snapshot.triggerConfig.excludedBundleIDs.isEmpty)
+        await coordinator.addExcludedAppBundleID("com.valvesoftware.steam")
+        #expect(coordinator.snapshot.triggerConfig.excludedBundleIDs.contains("com.valvesoftware.steam"))
+        await coordinator.removeExcludedAppBundleID("com.valvesoftware.steam")
+        #expect(coordinator.snapshot.triggerConfig.excludedBundleIDs.isEmpty)
+
+        // 2. F-24 Hold-to-Peek (with REAL inbound-drag deferral & explicitKeySearch typing guard!) & Smart Hybrid
+        coordinator.panelController.voiceOverEnabledProvider = { false }
+        await coordinator.setHotKeyInteractionMode(.holdToPeek)
+        let hkEvent = TriggerEvent(source: .globalHotKey, edge: nil, screenDisplayID: 1, appKitCursorPoint: CGPoint(x: 400, y: 400))
+        await coordinator.handleTrigger(hkEvent)
+        #expect(coordinator.panelController.isVisible == true)
+
+        // Releasing hotkey while an INBOUND drag is active MUST defer dismissal until handleInboundDragSessionConcluded fires!
+        coordinator.panelModel.isInboundDragHovering = true
+        coordinator.handleMainHotKeyReleased(heldMilliseconds: 200.0)
+        #expect(coordinator.panelController.isVisible == true)
+        coordinator.panelController.handleInboundDragSessionConcluded(didCommitDrop: true)
+        #expect(coordinator.panelController.isVisible == false)
+
+        // Releasing hotkey AFTER user clicked Search box (.explicitKeySearch) MUST NOT slam panel shut while user prepares to type!
+        await coordinator.handleTrigger(hkEvent)
+        #expect(coordinator.panelController.isVisible == true)
+        coordinator.panelController.transitionFocus(to: .explicitKeySearch)
+        coordinator.handleMainHotKeyReleased(heldMilliseconds: 400.0)
+        #expect(coordinator.panelController.isVisible == true)
+        coordinator.panelController.hidePanel(animated: false)
+
+        // Smart Hybrid: 90ms tap keeps panel open; second tap closes; 360ms hold opens and auto-dismisses on release!
+        await coordinator.setHotKeyInteractionMode(.smartHybrid)
+        await coordinator.handleTrigger(hkEvent)
+        #expect(coordinator.panelController.isVisible == true)
+        coordinator.handleMainHotKeyReleased(heldMilliseconds: 90.0)
+        #expect(coordinator.panelController.isVisible == true) // short tap stays open!
+        await coordinator.handleTrigger(hkEvent)
+        #expect(coordinator.panelController.isVisible == false) // second tap toggles closed!
+
+        await coordinator.handleTrigger(hkEvent)
+        #expect(coordinator.panelController.isVisible == true)
+        coordinator.handleMainHotKeyReleased(heldMilliseconds: 360.0)
+        #expect(coordinator.panelController.isVisible == false) // long hold auto-hides on release!
+
+        // 3. F-25 Zero-Friction Empty-Group Folder Drop (binds real folders, skips .fcpbundle packages!), MAS_SANDBOX Powerbox fallback, Group Icon & Ordering, and Drag-to-Pin
+        let boundCount = await coordinator.bindDroppedFolderURLs([dirInbox, dirArchive, protectedPkg])
+        #expect(boundCount == 2)
+        #expect(coordinator.panelModel.activeGroup?.sources.count == 2)
+
+        // Attack MAS_SANDBOX Powerbox Fallback: when sandboxd rejects raw drag URL bookmark creation until NSOpenPanel confirms it,
+        // bindDroppedFolderURLs(..., allowOpenPanelFallbackOnBookmarkFailure: true) automatically falls back to NSOpenPanel(initialDirectoryURL:)!
+        let sandboxPowerboxDir = sandboxRoot.appendingPathComponent("SandboxedClientVault", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandboxPowerboxDir, withIntermediateDirectories: true)
+        let powerboxAuthorizedLock = OSAllocatedUnfairLock(initialState: false)
+        var capturedInitialDir: URL?
+        coordinator.permissionsManager.bookmarkCreatorOverride = { url in
+            if url.standardizedFileURL == sandboxPowerboxDir.standardizedFileURL,
+               !powerboxAuthorizedLock.withLock({ $0 })
+            {
+                throw PermissionError.bookmarkCreationFailed(url)
+            }
+            return try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+        coordinator.permissionsManager.directoryOpenPanelOverride = { _, _, initialDir in
+            capturedInitialDir = initialDir
+            powerboxAuthorizedLock.withLock { $0 = true }
+            return [sandboxPowerboxDir]
+        }
+        let fallbackBound = await coordinator.bindDroppedFolderURLs(
+            [sandboxPowerboxDir],
+            allowOpenPanelFallbackOnBookmarkFailure: true
+        )
+        coordinator.permissionsManager.bookmarkCreatorOverride = nil
+        coordinator.permissionsManager.directoryOpenPanelOverride = nil
+        #expect(fallbackBound == 1)
+        #expect(capturedInitialDir?.standardizedFileURL == sandboxPowerboxDir.standardizedFileURL)
+        #expect(coordinator.panelModel.activeGroup?.sources.count == 3)
+        if let vaultSrcID = coordinator.panelModel.activeGroup?.sources.first(where: { $0.displayName == "SandboxedClientVault" })?.id {
+            await coordinator.removeFolderSource(sourceID: vaultSrcID)
+        }
+
+        let secondGroup = await coordinator.createGroup(name: "设计资产")
+        await coordinator.setGroupSymbol(groupID: secondGroup.id, symbolName: "paintbrush.pointed.fill")
+        #expect(coordinator.snapshot.groups.last?.symbolName == "paintbrush.pointed.fill")
+        await coordinator.moveGroup(groupID: secondGroup.id, offset: -1)
+        #expect(coordinator.snapshot.groups.first?.id == secondGroup.id)
+        let firstGroupID = try #require(coordinator.snapshot.groups.last?.id)
+        await coordinator.switchActiveGroup(to: firstGroupID, reason: .userManualSelect)
+
+        // Drag-to-Pin deduplicates repeated URLs, preserves .fcpbundle atomic package protection (`isPackage == true`), and supports reordering
+        let pinnedAdded = await coordinator.pinURLs([olderInInbox, newestInArchive, olderInInbox, protectedPkg])
+        #expect(pinnedAdded == 3)
+        let pinnedPkgNode = try #require(coordinator.panelModel.resolvedPinnedNodes.values.first(where: { $0.name == "Timeline.fcpbundle" }))
+        #expect(pinnedPkgNode.isPackage == true)
+        let initialPins = try #require(coordinator.panelModel.activeGroup?.pinnedItems.sorted(by: { $0.sortOrder < $1.sortOrder }))
+        #expect(initialPins.count == 3)
+        await coordinator.movePinnedItem(pinnedID: initialPins[1].id, offset: -1)
+        let reorderedPins = try #require(coordinator.panelModel.activeGroup?.pinnedItems.sorted(by: { $0.sortOrder < $1.sortOrder }))
+        #expect(reorderedPins.first?.id == initialPins[1].id)
+
+        // 4. F-26 Finder Color Tag Mutation, Same-Folder & Cross-Folder File Clipboard (⌘C / ⌘V / ⌥⌘V)
+        // Select Inbox source explicitly
+        let inboxSourceID = try #require(coordinator.panelModel.activeGroup?.sources.first(where: { $0.displayName == "Inbox" })?.id)
+        let archiveSourceID = try #require(coordinator.panelModel.activeGroup?.sources.first(where: { $0.displayName == "Archive" })?.id)
+        coordinator.panelModel.onSelectSource?(inboxSourceID)
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || coordinator.panelModel.selectedSourceID != inboxSourceID {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinator.isIdleForTesting == true)
+
+        let briefNode = try #require(coordinator.panelModel.displayedNodes.first(where: { $0.name == "draft_brief.md" }))
+        await coordinator.toggleFinderTagColor(.green, on: [briefNode])
+        let taggedBriefNode = try #require(coordinator.panelModel.displayedNodes.first(where: { $0.name == "draft_brief.md" }))
+        #expect(taggedBriefNode.finderTagColors == [FinderTagColor.green.rawValue])
+        // Pinned node for draft_brief.md MUST also refresh its finderTagColors live!
+        let pinnedBriefNode = try #require(coordinator.panelModel.resolvedPinnedNodes.values.first(where: { $0.name == "draft_brief.md" }))
+        #expect(pinnedBriefNode.finderTagColors == [FinderTagColor.green.rawValue])
+
+        // Copy briefNode to isolated file clipboard -> Paste in SAME folder creates "draft_brief (2).md"
+        #expect(coordinator.copyNodesToFileClipboard([taggedBriefNode]) == 1)
+        #expect(coordinator.canPasteFilesFromClipboard() == true)
+        #expect(coordinator.pasteFilesFromClipboard(moveInsteadOfCopy: false) == true)
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || !coordinator.panelModel.displayedNodes.contains(where: { $0.name == "draft_brief (2).md" }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let dupBriefNode = try #require(coordinator.panelModel.displayedNodes.first(where: { $0.name == "draft_brief (2).md" }))
+
+        // Copy dupBriefNode -> Switch to Archive folder -> Move via ⌥⌘V (`moveInsteadOfCopy: true`)!
+        #expect(coordinator.copyNodesToFileClipboard([dupBriefNode]) == 1)
+        coordinator.panelModel.onSelectSource?(archiveSourceID)
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || coordinator.panelModel.selectedSourceID != archiveSourceID {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinator.pasteFilesFromClipboard(moveInsteadOfCopy: true) == true)
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || !coordinator.panelModel.displayedNodes.contains(where: { $0.name == "draft_brief (2).md" }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(FileManager.default.fileExists(atPath: dirArchive.appendingPathComponent("draft_brief (2).md").path) == true)
+        #expect(FileManager.default.fileExists(atPath: dirInbox.appendingPathComponent("draft_brief (2).md").path) == false)
+
+        // 5. F-27 Cross-Source "Recents" Smart Aggregation Mode & Recents New-Folder Guard + Self-Folder Cycle Paste Guard
+        await coordinator.toggleRecentsMode()
+        #expect(coordinator.panelModel.isRecentsModeActive == true)
+        let recentNames = coordinator.panelModel.displayedNodes.map(\.name)
+        #expect(recentNames.contains("final_cut_4k.mp4"))
+        #expect(recentNames.contains("draft_brief.md"))
+
+        // Pressing ⇧⌘N (createNewFolderInActiveDirectory) while in Recents mode MUST NOT silently create an invisible folder on disk!
+        let blockedInRecents = await coordinator.createNewFolderInActiveDirectory()
+        #expect(blockedInRecents == nil)
+        #expect(coordinator.panelModel.statusBannerMessage?.contains("最近") == true)
+
+        // Clicking a specific bound folder capsule exits Recents mode cleanly back to folder browse view
+        coordinator.panelModel.onSelectSource?(inboxSourceID)
+        for _ in 0 ..< 150 where !coordinator.isIdleForTesting || coordinator.panelModel.selectedSourceID != inboxSourceID || coordinator.panelModel.isRecentsModeActive {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinator.isIdleForTesting == true)
+        #expect(coordinator.panelModel.isRecentsModeActive == false)
+        #expect(coordinator.panelModel.displayedNodes.map(\.name) == ["draft_brief.md"])
+
+        // Self-folder cycle paste guard: copying Inbox itself and trying to paste inside Inbox/SubChild is rejected with clear banner
+        let subChild = try #require(await coordinator.createNewFolderInActiveDirectory(baseName: "SubChild", beginInlineRenameIfVisible: false))
+        await coordinator.enterSubfolder(subChild)
+        _ = coordinator.panelController.dragDropCoordinator.copyFileURLs([dirInbox], to: isolatedBoard)
+        coordinator.panelModel.statusBannerMessage = nil
+        #expect(coordinator.pasteFilesFromClipboard(moveInsteadOfCopy: false) == false)
+        #expect(coordinator.panelModel.statusBannerMessage?.contains("自身或子目录") == true)
+
+        await coordinator.shutdown()
+    }
+
+    @Test("Phase 5 E2E (F-28 ~ F-31): Per-Source View & Sort Memory, Cross-Mac Sanitized Profile Export/Import (Replace + Merge UUID Deduplication), Smart ⌘V Clipboard Scratchpad (Image & Text), and folderslice:// URL Scheme + Finder Services")
+    @MainActor
+    func phase5WorkspaceProfilePerSourceMemoryScratchpadAndServicesE2E() async throws {
+        try await L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try await runPhase5WorkspaceProfilePerSourceMemoryScratchpadAndServicesE2E()
+        }
+    }
+
+    @MainActor
+    private func runPhase5WorkspaceProfilePerSourceMemoryScratchpadAndServicesE2E() async throws {
+
+        let sandboxRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePhase5E2E_\(UUID().uuidString)", isDirectory: true)
+        let machineAHome = sandboxRoot.appendingPathComponent("MachineAHome", isDirectory: true)
+        let machineBHome = sandboxRoot.appendingPathComponent("MachineBHome", isDirectory: true)
+        let supportA = sandboxRoot.appendingPathComponent("SupportA", isDirectory: true)
+        let cachesA = sandboxRoot.appendingPathComponent("CachesA", isDirectory: true)
+        let supportB = sandboxRoot.appendingPathComponent("SupportB", isDirectory: true)
+        let cachesB = sandboxRoot.appendingPathComponent("CachesB", isDirectory: true)
+
+        let shotsA = machineAHome.appendingPathComponent("Screenshots", isDirectory: true)
+        let docsA = machineAHome.appendingPathComponent("CodeDocs", isDirectory: true)
+        let onlyOnA = machineAHome.appendingPathComponent("StudioNASOnly", isDirectory: true)
+
+        // Machine B has ~/Screenshots and ~/CodeDocs (plus an extra folder for Service binding), but does NOT have ~/StudioNASOnly!
+        let shotsB = machineBHome.appendingPathComponent("Screenshots", isDirectory: true)
+        let docsB = machineBHome.appendingPathComponent("CodeDocs", isDirectory: true)
+        let serviceBindDirB = machineBHome.appendingPathComponent("ServiceBoundVault", isDirectory: true)
+
+        for dir in [supportA, cachesA, supportB, cachesB, shotsA, docsA, onlyOnA, shotsB, docsB, serviceBindDirB] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: sandboxRoot) }
+
+        let t0 = ISO8601DateFormatter().date(from: "2026-12-23T09:00:00Z")!
+        for shotsDir in [shotsA, shotsB] {
+            let older = shotsDir.appendingPathComponent("a_older_shot.png")
+            let newer = shotsDir.appendingPathComponent("z_newest_shot.png")
+            try Self.writeBannerPNG(text: "OLD", to: older)
+            try Self.writeBannerPNG(text: "NEW", to: newer)
+            try FileManager.default.setAttributes([.modificationDate: t0.addingTimeInterval(-3600)], ofItemAtPath: older.path)
+            try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: newer.path)
+        }
+        for docsDir in [docsA, docsB] {
+            let alpha = docsDir.appendingPathComponent("alpha_spec.md")
+            let zeta = docsDir.appendingPathComponent("zeta_notes.md")
+            try Data("# Alpha".utf8).write(to: alpha)
+            try Data("# Zeta".utf8).write(to: zeta)
+            // Make alpha newer so we can prove CodeDocs sorts by Name A->Z rather than Date Modified!
+            try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: alpha.path)
+            try FileManager.default.setAttributes([.modificationDate: t0.addingTimeInterval(-7200)], ofItemAtPath: zeta.path)
+        }
+
+        let suiteA = "com.folderslice.tests.p5a.\(UUID().uuidString)"
+        let suiteB = "com.folderslice.tests.p5b.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+        let prefsA = UIPreferencesStore(defaults: defaultsA)
+        prefsA.hasCompletedOnboarding = true
+        let prefsB = UIPreferencesStore(defaults: defaultsB)
+        prefsB.hasCompletedOnboarding = true
+
+        // =========================================================================
+        // PART 1 (Machine A): F-29 Per-Source Independent View & Sort Memory + F-28 Sanitized Export
+        // =========================================================================
+        let exportedProfileJSON: Data
+        do {
+            let storageA = AtomicJSONStorageManager(appSupportDirectoryURL: supportA, cachesDirectoryURL: cachesA)
+            let coordinatorA = AppCoordinator(storageManager: storageA, uiPreferences: prefsA)
+            try await coordinatorA.bootstrap()
+
+            let mainGroupID = try #require(coordinatorA.activeGroupID)
+            await coordinatorA.renameGroup(groupID: mainGroupID, newName: "主力工作台")
+            await coordinatorA.setGroupSymbol(groupID: mainGroupID, symbolName: "star.fill")
+            await coordinatorA.addFolderSource(url: shotsA)
+            await coordinatorA.addFolderSource(url: docsA)
+            await coordinatorA.addFolderSource(url: onlyOnA)
+
+            let shotsSrcID = try #require(coordinatorA.panelModel.activeGroup?.sources.first(where: { $0.displayName == "Screenshots" })?.id)
+            let docsSrcID = try #require(coordinatorA.panelModel.activeGroup?.sources.first(where: { $0.displayName == "CodeDocs" })?.id)
+
+            // Configure Screenshots: Grid + Large (112pt) + Date Modified Descending (`z_newest_shot.png` first!)
+            await coordinatorA.selectFolderSource(sourceID: shotsSrcID)
+            await coordinatorA.setPanelViewMode(.grid)
+            coordinatorA.setThumbnailSizeTier(.large)
+            await coordinatorA.updateSort(field: .modifiedAt, ascending: false)
+            #expect(coordinatorA.panelModel.viewMode == .grid)
+            #expect(coordinatorA.panelModel.thumbnailSizeTier == .large)
+            #expect(coordinatorA.panelModel.sortField == .modifiedAt)
+            #expect(coordinatorA.panelModel.sortAscending == false)
+            #expect(coordinatorA.panelModel.displayedNodes.map(\.name) == ["z_newest_shot.png", "a_older_shot.png"])
+            #expect(coordinatorA.panelModel.activeSourceHasCustomLayoutOverride == true)
+
+            // Switch to CodeDocs -> MUST automatically restore global default List + Standard (72pt) + Name Ascending (`alpha_spec.md` first)!
+            await coordinatorA.selectFolderSource(sourceID: docsSrcID)
+            #expect(coordinatorA.panelModel.viewMode == .list)
+            #expect(coordinatorA.panelModel.thumbnailSizeTier == .standard)
+            #expect(coordinatorA.panelModel.sortField == .name)
+            #expect(coordinatorA.panelModel.sortAscending == true)
+            #expect(coordinatorA.panelModel.displayedNodes.map(\.name) == ["alpha_spec.md", "zeta_notes.md"])
+            #expect(coordinatorA.panelModel.activeSourceHasCustomLayoutOverride == false)
+
+            // Switch back to Screenshots -> MUST restore Grid + Large + Date Modified Descending!
+            await coordinatorA.selectFolderSource(sourceID: shotsSrcID)
+            #expect(coordinatorA.panelModel.viewMode == .grid)
+            #expect(coordinatorA.panelModel.thumbnailSizeTier == .large)
+            #expect(coordinatorA.panelModel.displayedNodes.map(\.name) == ["z_newest_shot.png", "a_older_shot.png"])
+
+            // Verify 1-click Reset clears overrides back to List + Name Ascending, then re-apply Grid + Date Modified Descending for export!
+            await coordinatorA.clearFolderSourceLayoutOverride(sourceID: shotsSrcID)
+            #expect(coordinatorA.panelModel.activeSourceHasCustomLayoutOverride == false)
+            #expect(coordinatorA.panelModel.viewMode == .list)
+            #expect(coordinatorA.panelModel.displayedNodes.map(\.name) == ["a_older_shot.png", "z_newest_shot.png"])
+
+            await coordinatorA.setPanelViewMode(.grid)
+            await coordinatorA.updateSort(field: .modifiedAt, ascending: false)
+
+            // Pin alpha_spec.md & add a Figma context rule before exporting profile
+            _ = await coordinatorA.pinURLs([docsA.appendingPathComponent("alpha_spec.md")])
+            _ = await coordinatorA.addAppContextRule(
+                targetBundleID: "com.figma.Desktop",
+                targetAppName: "Figma",
+                targetGroupID: mainGroupID,
+                priority: 10
+            )
+
+            exportedProfileJSON = try coordinatorA.exportSanitizedWorkspaceProfileData(homeDirectoryPath: machineAHome.path)
+            let rawText = try #require(String(data: exportedProfileJSON, encoding: .utf8))
+            #expect(!rawText.contains("bookmarkData"))
+            #expect(!rawText.contains(machineAHome.path))
+            #expect(rawText.contains("~/Screenshots"))
+            #expect(rawText.contains("~/CodeDocs"))
+            #expect(rawText.contains("~/StudioNASOnly"))
+
+            await coordinatorA.shutdown()
+        }
+
+        // =========================================================================
+        // PART 2 (Machine B): F-28 Import (.replace + .merge UUID Remap), F-30 Clipboard Scratchpad, F-31 URL Scheme & Services
+        // =========================================================================
+        let boardB = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.p5bboard.\(UUID().uuidString)"))
+        let serviceBoard = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.p5service.\(UUID().uuidString)"))
+        defer {
+            boardB.releaseGlobally()
+            serviceBoard.releaseGlobally()
+        }
+
+        let storageB = AtomicJSONStorageManager(appSupportDirectoryURL: supportB, cachesDirectoryURL: cachesB)
+        let coordinatorB = AppCoordinator(storageManager: storageB, uiPreferences: prefsB)
+        coordinatorB.fileClipboardPasteboard = boardB
+        try await coordinatorB.bootstrap()
+
+        // 1. Replace-import Machine A's profile onto Machine B:
+        //    ~/Screenshots & ~/CodeDocs auto-bind live bookmarks; ~/StudioNASOnly marks pending Relocate!
+        let replaceSummary = try await coordinatorB.importSanitizedWorkspaceProfile(
+            from: exportedProfileJSON,
+            mode: .replace,
+            homeDirectoryPath: machineBHome.path
+        )
+        #expect(replaceSummary.importedGroupCount == 1)
+        #expect(replaceSummary.autoBoundSourceCount == 2)
+        #expect(replaceSummary.pendingRelinkSourceCount == 1)
+        #expect(replaceSummary.autoBoundPinCount == 1)
+        #expect(replaceSummary.importedRuleCount == 1)
+
+        // Active source on Machine B is ~/Screenshots — verify per-source Grid + Date Modified Descending survived cross-Mac migration!
+        #expect(coordinatorB.panelModel.activeGroup?.name == "主力工作台")
+        #expect(coordinatorB.panelModel.viewMode == .grid)
+        #expect(coordinatorB.panelModel.sortField == .modifiedAt)
+        #expect(coordinatorB.panelModel.sortAscending == false)
+        #expect(coordinatorB.panelModel.displayedNodes.map(\.name) == ["z_newest_shot.png", "a_older_shot.png"])
+
+        let missingSrcB = try #require(coordinatorB.panelModel.activeGroup?.sources.first(where: { $0.displayName == "StudioNASOnly" }))
+        #expect(coordinatorB.panelModel.brokenSourceReasons[missingSrcB.id] != nil)
+
+        // 2. Merge-import the EXACT SAME profile again -> MUST regenerate collided Group UUIDs so SwiftUI ForEach IDs stay 100% unique!
+        let mergeSummary = try await coordinatorB.importSanitizedWorkspaceProfile(
+            from: exportedProfileJSON,
+            mode: .merge,
+            homeDirectoryPath: machineBHome.path
+        )
+        #expect(mergeSummary.importedGroupCount == 1)
+        #expect(coordinatorB.snapshot.groups.count == 2)
+        let uniqueGroupIDs = Set(coordinatorB.snapshot.groups.map(\.id))
+        #expect(uniqueGroupIDs.count == 2)
+
+        // 3. F-30 Clipboard Scratchpad: Smart ⌘V screenshot materialization + explicit WebP & Markdown Note + Recents guard
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 300,
+            pixelsHigh: 180,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let screenshotTIFF = try #require(rep.tiffRepresentation)
+        boardB.clearContents()
+        boardB.setData(screenshotTIFF, forType: .tiff)
+        #expect(coordinatorB.inspectClipboardScratchpad() == .inMemoryImage(pixelWidth: 300, pixelHeight: 180))
+
+        // Smart ⌘V (`pasteFilesFromClipboard(moveInsteadOfCopy: false)`) automatically materializes screenshot as .png!
+        coordinatorB.setScratchpadDefaultImageFormat(.png)
+        #expect(coordinatorB.pasteFilesFromClipboard(moveInsteadOfCopy: false) == true)
+        for _ in 0 ..< 150 where !coordinatorB.isIdleForTesting || !coordinatorB.panelModel.displayedNodes.contains(where: { $0.name.hasPrefix("Clipboard_") && $0.name.hasSuffix(".png") }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinatorB.panelModel.displayedNodes.contains(where: { $0.name.hasPrefix("Clipboard_") && $0.name.hasSuffix(".png") }))
+
+        // Explicit WebP materialization + collision safety
+        let webp1 = try #require(await coordinatorB.materializeClipboardImage(format: .webp, customBaseFileName: "MockChart"))
+        let webp2 = try #require(await coordinatorB.materializeClipboardImage(format: .webp, customBaseFileName: "MockChart"))
+        #expect(webp1.lastPathComponent == "MockChart.webp")
+        #expect(webp2.lastPathComponent == "MockChart (2).webp")
+
+        // Clipboard text -> Markdown (.md) file materialization
+        boardB.clearContents()
+        boardB.setString("## Quick Idea\nZero Finder friction.", forType: .string)
+        let mdNote = try #require(await coordinatorB.materializeClipboardText(format: .markdown, customBaseFileName: "Idea"))
+        #expect(mdNote.lastPathComponent == "Idea.md")
+        #expect(try String(contentsOf: mdNote, encoding: .utf8).contains("Zero Finder friction."))
+
+        // Recents mode guard: must refuse silent scratchpad writes while in cross-source Recents view
+        await coordinatorB.setRecentsMode(true)
+        #expect(await coordinatorB.materializeClipboardText(format: .plainText) == nil)
+        await coordinatorB.setRecentsMode(false)
+
+        // 4. F-31 `folderslice://` URL Scheme & `FolderSliceSystemServiceProvider` (Finder / Preview Services)
+        let zetaFileB = docsB.appendingPathComponent("zeta_notes.md")
+        var encodedComp = URLComponents()
+        encodedComp.scheme = "folderslice"
+        encodedComp.host = "pin"
+        encodedComp.queryItems = [URLQueryItem(name: "path", value: zetaFileB.path)]
+        let pinCmdURL = try #require(encodedComp.url)
+
+        let handledCount = await coordinatorB.handleIncomingURLs([
+            URL(string: "folderslice://group?index=2")!,
+            pinCmdURL,
+            URL(string: "folderslice://hide")!,
+        ])
+        #expect(handledCount == 3)
+        #expect(coordinatorB.activeGroupID == coordinatorB.snapshot.groups[1].id)
+        #expect(coordinatorB.panelModel.activeGroup?.pinnedItems.contains(where: { $0.customLabel == "zeta_notes.md" }) == true)
+        #expect(coordinatorB.panelController.isVisible == false)
+
+        // Finder Service: bindFolderToFolderSliceService binds `serviceBindDirB` into active group and summons panel!
+        let serviceProvider = FolderSliceSystemServiceProvider(coordinator: coordinatorB)
+        serviceBoard.clearContents()
+        serviceBoard.writeObjects([serviceBindDirB as NSURL])
+        var serviceErr: NSString?
+        serviceProvider.bindFolderToFolderSliceService(serviceBoard, userData: nil, error: &serviceErr)
+        for _ in 0 ..< 150 where !coordinatorB.isIdleForTesting || !(coordinatorB.panelController.isVisible && (coordinatorB.panelModel.activeGroup?.sources.contains(where: { $0.displayName == "ServiceBoundVault" }) ?? false)) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(coordinatorB.isIdleForTesting == true)
+        #expect(coordinatorB.panelModel.activeGroup?.sources.contains(where: { $0.displayName == "ServiceBoundVault" }) == true)
+        #expect(coordinatorB.panelController.isVisible == true)
+
+        // Empty pasteboard service call sets error.pointee synchronously and NEVER mutates coordinatorB.fileClipboardPasteboard!
+        serviceBoard.clearContents()
+        var emptyServiceErr: NSString?
+        serviceProvider.pinToFolderSliceService(serviceBoard, userData: nil, error: &emptyServiceErr)
+        #expect(emptyServiceErr != nil)
+        #expect(coordinatorB.fileClipboardPasteboard === boardB)
+
+        coordinatorB.panelController.hidePanel(animated: false)
+        await coordinatorB.shutdown()
+    }
+
+    @Test("Phase 5 Hardening: MAS Sandbox profile import without Powerbox token + 1-click pre-positioned Relocate, Cold-Launch pre-bootstrap NSServices data-clobber guard, and Merge Multi-Slot deduplication")
+    @MainActor
+    func phase5SandboxRelocatePrePositioningAndColdLaunchServicesGuard() async throws {
+        try await L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try await runPhase5SandboxRelocatePrePositioningAndColdLaunchServicesGuard()
+        }
+    }
+
+    @MainActor
+    private func runPhase5SandboxRelocatePrePositioningAndColdLaunchServicesGuard() async throws {
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePhase5Hardening_\(UUID().uuidString)", isDirectory: true)
+        let homeDir = root.appendingPathComponent("BobHome", isDirectory: true)
+        let shotsDir = homeDir.appendingPathComponent("Screenshots", isDirectory: true)
+        let docsDir = homeDir.appendingPathComponent("Docs", isDirectory: true)
+        let supportC = root.appendingPathComponent("SupportC", isDirectory: true)
+        let cachesC = root.appendingPathComponent("CachesC", isDirectory: true)
+        for d in [shotsDir, docsDir, supportC, cachesC] {
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pinnedDoc = docsDir.appendingPathComponent("Spec.pdf")
+        let coldServiceFile = docsDir.appendingPathComponent("ColdLaunchPin.md")
+        try Data("%PDF-1.4".utf8).write(to: pinnedDoc)
+        try Data("# Cold Launch".utf8).write(to: coldServiceFile)
+
+        let suiteC = "com.folderslice.tests.p5c.\(UUID().uuidString)"
+        let defaultsC = UserDefaults(suiteName: suiteC)!
+        defer { defaultsC.removePersistentDomain(forName: suiteC) }
+        let prefsC = UIPreferencesStore(defaults: defaultsC)
+        prefsC.hasCompletedOnboarding = true
+
+        // Build a sanitized profile where BOTH ~/Screenshots and ~/Docs/Spec.pdf exist on disk,
+        // and the group uses .multiSlot(.right) at slot 0 with custom labels!
+        let profileGroupID = UUID()
+        let sanitizedProfile = SanitizedWorkspaceProfile(
+            groups: [
+                SanitizedGroupProfile(
+                    id: profileGroupID,
+                    name: "沙盒创作台",
+                    symbolName: "photo.on.rectangle.angled",
+                    sortOrder: 0,
+                    sources: [
+                        SanitizedSourceProfile(
+                            displayName: "精选截图库",
+                            portablePathHint: "~/Screenshots",
+                            preferredViewModeOverride: .grid
+                        ),
+                    ],
+                    pinnedItems: [
+                        SanitizedPinnedItemProfile(
+                            customLabel: "核心规格书",
+                            portablePathHint: "~/Docs/Spec.pdf",
+                            sortOrder: 0
+                        ),
+                    ],
+                    preferredViewMode: .list,
+                    preferredDockMode: .multiSlot(.right),
+                    multiSlotIndex: 0
+                ),
+            ],
+            appContextRules: [],
+            triggerConfig: .makeDefault(),
+            conflictPolicy: .ask
+        )
+        let profileData = try sanitizedProfile.encodePrettyJSON()
+
+        // 1. Simulate MAS Sandbox `sandboxd`: directories/files exist on disk, yet `createBookmark` is DENIED until authorized by NSOpenPanel!
+        let authorizedPathsBox = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+        let permsC = SystemPermissionsManager()
+        permsC.bookmarkCreatorOverride = { url in
+            let stdPath = url.standardizedFileURL.path
+            let isAuthorized = authorizedPathsBox.withLock { $0.contains(stdPath) }
+            guard isAuthorized else {
+                throw PermissionError.bookmarkCreationFailed(url)
+            }
+            return try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+
+        let storageC = AtomicJSONStorageManager(appSupportDirectoryURL: supportC, cachesDirectoryURL: cachesC)
+        let coordinatorC = AppCoordinator(
+            storageManager: storageC,
+            uiPreferences: prefsC,
+            permissionsManager: permsC
+        )
+        try await coordinatorC.bootstrap()
+
+        // Fresh install starts with 1 empty default group -> Merge Import MUST auto-advance activeGroupID to "沙盒创作台"!
+        let summary = try await coordinatorC.importSanitizedWorkspaceProfile(
+            from: profileData,
+            mode: .merge,
+            homeDirectoryPath: homeDir.path
+        )
+        #expect(summary.importedGroupCount == 1)
+        #expect(summary.autoBoundSourceCount == 0)
+        #expect(summary.pendingRelinkSourceCount == 1)
+        #expect(summary.autoBoundPinCount == 0)
+        #expect(summary.pendingRelinkPinCount == 1)
+        // ZERO leaked security scopes when sandboxd denies bookmark creation!
+        #expect(permsC.activeSecurityScopedURLCount == 0)
+        #expect(coordinatorC.panelModel.activeGroup?.name == "沙盒创作台")
+
+        let pendingSrc = try #require(coordinatorC.panelModel.activeGroup?.sources.first)
+        let pendingPin = try #require(coordinatorC.panelModel.activeGroup?.pinnedItems.first)
+        #expect(coordinatorC.panelModel.brokenSourceReasons[pendingSrc.id]?.contains("导入") == true)
+
+        // Running verifyAndRestoreAllBookmarks() MUST NOT feed empty Data() to resolveBookmark or overwrite the import relocate prompt!
+        await coordinatorC.verifyAndRestoreAllBookmarks()
+        #expect(coordinatorC.panelModel.brokenSourceReasons[pendingSrc.id]?.contains("导入") == true)
+        #expect(permsC.activeSecurityScopedURLCount == 0)
+
+        // 2. Merge-import the SAME .multiSlot(.right) profile again -> second group's multiSlotIndex MUST deduplicate to 1 (no stacked 6pt edge handles)!
+        _ = try await coordinatorC.importSanitizedWorkspaceProfile(
+            from: profileData,
+            mode: .merge,
+            homeDirectoryPath: homeDir.path
+        )
+        let rightSlotIndices = coordinatorC.snapshot.groups.compactMap { grp -> Int? in
+            if case .multiSlot(.right) = grp.preferredDockMode { return grp.multiSlotIndex }
+            return nil
+        }
+        #expect(Set(rightSlotIndices) == [0, 1])
+
+        // 3. 1-click Relocate (`relinkFolderSource` & `relinkPinnedItem`): verify NSOpenPanel is pre-positioned directly to ~/Screenshots and ~/Docs, and custom labels ("精选截图库" / "核心规格书") are preserved!
+        var observedFolderInitialDir: URL?
+        permsC.directoryOpenPanelOverride = { _, _, initialDir in
+            observedFolderInitialDir = initialDir
+            _ = authorizedPathsBox.withLock { $0.insert(shotsDir.standardizedFileURL.path) }
+            return [shotsDir]
+        }
+        await coordinatorC.relinkFolderSource(sourceID: pendingSrc.id)
+        #expect(observedFolderInitialDir?.standardizedFileURL == shotsDir.standardizedFileURL)
+        #expect(coordinatorC.panelModel.brokenSourceReasons[pendingSrc.id] == nil)
+        #expect(coordinatorC.panelModel.activeGroup?.sources.first(where: { $0.id == pendingSrc.id })?.displayName == "精选截图库")
+
+        var observedPinInitialDir: URL?
+        permsC.itemOpenPanelOverride = { _, _, initialDir in
+            observedPinInitialDir = initialDir
+            _ = authorizedPathsBox.withLock { $0.insert(pinnedDoc.standardizedFileURL.path) }
+            return pinnedDoc
+        }
+        await coordinatorC.relinkPinnedItem(pinnedID: pendingPin.id)
+        #expect(observedPinInitialDir?.standardizedFileURL == docsDir.standardizedFileURL)
+        #expect(coordinatorC.panelModel.brokenPinnedReasons[pendingPin.id] == nil)
+        #expect(coordinatorC.panelModel.activeGroup?.pinnedItems.first(where: { $0.id == pendingPin.id })?.customLabel == "核心规格书")
+
+        await coordinatorC.shutdown()
+
+        // 4. Cold-Launch Pre-Bootstrap `NSServices` Race Guard:
+        //    Create a brand-new AppCoordinator pointing at `storageC` (which has persisted "沙盒创作台" on disk),
+        //    fire `pinToFolderSliceService` BEFORE `bootstrap()`, immediately wipe the transient service pasteboard,
+        //    then call `bootstrap()` -> MUST NOT clobber persisted groups with `makeDefault()`, AND MUST pin `ColdLaunchPin.md`!
+        let transientServiceBoard = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.coldservice.\(UUID().uuidString)"))
+        defer { transientServiceBoard.releaseGlobally() }
+        transientServiceBoard.clearContents()
+        transientServiceBoard.writeObjects([coldServiceFile as NSURL])
+
+        let coldPerms = SystemPermissionsManager()
+        let coldStorage = AtomicJSONStorageManager(appSupportDirectoryURL: supportC, cachesDirectoryURL: cachesC)
+        let coldCoordinator = AppCoordinator(
+            storageManager: coldStorage,
+            uiPreferences: prefsC,
+            permissionsManager: coldPerms
+        )
+        let coldServiceProvider = FolderSliceSystemServiceProvider(coordinator: coldCoordinator)
+        var coldErr: NSString?
+        coldServiceProvider.pinToFolderSliceService(transientServiceBoard, userData: nil, error: &coldErr)
+        // Immediately wipe transient pasteboard right after @objc returns (mimicking AppKit NSServices IPC completion!)
+        transientServiceBoard.clearContents()
+        #expect(coldErr == nil)
+
+        try await coldCoordinator.bootstrap()
+        #expect(coldCoordinator.snapshot.groups.contains(where: { $0.name == "沙盒创作台" }) == true)
+        #expect(coldCoordinator.panelModel.activeGroup?.pinnedItems.contains(where: { $0.customLabel == "ColdLaunchPin.md" }) == true)
+
+        coldCoordinator.panelController.hidePanel(animated: false)
+        await coldCoordinator.shutdown()
     }
 
     private static func writeBannerPNG(text: String, to url: URL) throws {

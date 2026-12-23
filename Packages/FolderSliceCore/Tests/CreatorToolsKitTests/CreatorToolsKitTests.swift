@@ -9,7 +9,7 @@ import os
 import Testing
 import UniformTypeIdentifiers
 
-@Suite("CreatorToolsKit Local Offline Execution Tests")
+@Suite("CreatorToolsKit Local Offline Execution Tests", .serialized)
 struct CreatorToolsKitTests {
     @Test("Invalid OCR & Media inputs throw unsupportedInputFormat cleanly offline")
     func invalidInputsThrowCleanError() async {
@@ -245,6 +245,70 @@ struct CreatorToolsKitTests {
         let downscaledMeta = try #require(downscaledMetaRes.mediaMetadata)
         #expect(downscaledMeta.pixelWidth == 1280)
         #expect(downscaledMeta.pixelHeight == 720)
+    }
+
+    @Test("Phase 5 F-30: materializeImageData encodes in-memory TIFF/PNG bytes to PNG, WebP (VP8L), and white-flattened JPEG without overwriting collisions or allowing path traversal")
+    func phase5MaterializeClipboardImageDataOffline() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CreatorToolsScratchpadTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Build an in-memory TIFF image with alpha transparency (matching macOS ⌘⌃⇧4 NSPasteboardTypeTIFF screenshots)
+        let srcPNG = tempDir.appendingPathComponent("seed_alpha.png")
+        try Self.writeSyntheticGradientPNG(to: srcPNG, width: 240, height: 160, withAlpha: true)
+        let nsImage = try #require(NSImage(contentsOf: srcPNG))
+        let tiffData = try #require(nsImage.tiffRepresentation)
+        try FileManager.default.removeItem(at: srcPNG)
+
+        let executor = CreatorToolsExecutor()
+
+        // 1. Materialize TIFF bytes -> PNG, then repeat with same stem -> generates "Shot (2).png" without overwriting
+        let png1 = try await executor.execute(
+            .materializeImageData(imageData: tiffData, destinationDirectory: tempDir, baseFileName: "Shot", format: .png, quality: 1.0),
+            progress: { _ in }
+        )
+        let png2 = try await executor.execute(
+            .materializeImageData(imageData: tiffData, destinationDirectory: tempDir, baseFileName: "Shot", format: .png, quality: 1.0),
+            progress: { _ in }
+        )
+        #expect(png1.producedURLs.first?.lastPathComponent == "Shot.png")
+        #expect(png2.producedURLs.first?.lastPathComponent == "Shot (2).png")
+
+        // 2. Materialize TIFF bytes -> RFC 9649 VP8L WebP & JPEG (with path-traversal characters sanitized!)
+        let webpRes = try await executor.execute(
+            .materializeImageData(imageData: tiffData, destinationDirectory: tempDir, baseFileName: "../Escape:Attempt", format: .webp, quality: 0.85),
+            progress: { _ in }
+        )
+        let webpURL = try #require(webpRes.producedURLs.first)
+        #expect(webpURL.deletingLastPathComponent().standardizedFileURL == tempDir.standardizedFileURL)
+        #expect(webpURL.pathExtension == "webp")
+        let decodedWebP = try #require(CGImageSourceCreateWithURL(webpURL as CFURL, nil))
+        #expect((CGImageSourceGetType(decodedWebP) as String?) == UTType.webP.identifier)
+
+        let jpgRes = try await executor.execute(
+            .materializeImageData(imageData: tiffData, destinationDirectory: tempDir, baseFileName: "Flattened", format: .jpeg, quality: 0.88),
+            progress: { _ in }
+        )
+        let jpgURL = try #require(jpgRes.producedURLs.first)
+        #expect(jpgURL.pathExtension == "jpg")
+        #expect(CGImageSourceCreateWithURL(jpgURL as CFURL, nil) != nil)
+
+        // 3. Empty data & non-image garbage bytes fail cleanly without leaving `.part.` files
+        await #expect(throws: CreatorToolError.self) {
+            _ = try await executor.execute(
+                .materializeImageData(imageData: Data(), destinationDirectory: tempDir, baseFileName: "Empty", format: .png, quality: 1.0),
+                progress: { _ in }
+            )
+        }
+        await #expect(throws: CreatorToolError.self) {
+            _ = try await executor.execute(
+                .materializeImageData(imageData: Data("not_an_image".utf8), destinationDirectory: tempDir, baseFileName: "Bad", format: .png, quality: 1.0),
+                progress: { _ in }
+            )
+        }
+        let remainingFiles = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        #expect(!remainingFiles.contains { $0.contains(".part.") })
     }
 
     // MARK: - Synthetic Local Test Fixtures (Zero External Assets Required)

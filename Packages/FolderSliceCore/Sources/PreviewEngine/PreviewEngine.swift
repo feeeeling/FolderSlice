@@ -538,6 +538,10 @@ public final class PreviewHostPanelController: NSObject {
     public private(set) var activeTriggerMode: PreviewTriggerMode?
     public private(set) var activeRendererKind: PreviewRendererKind?
     public private(set) var isPointerInsidePreview: Bool = false
+    public private(set) var lastLoadedPackageSummary: PackageBundleSummary?
+
+    /// 可注入屏幕鼠标坐标提供器（生产环境默认读取 `NSEvent.mouseLocation`，测试环境可注入确定性坐标消除宿主光标位置耦合）。
+    public var mouseLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
 
     public var onPointerHoverChanged: ((Bool) -> Void)?
     public var onCloseRequested: (( ) -> Void)?
@@ -718,7 +722,7 @@ public final class PreviewHostPanelController: NSObject {
         if !wasAlreadyVisible {
             NSAccessibility.post(element: panel, notification: .windowCreated)
         }
-        isPointerInsidePreview = panel.frame.contains(NSEvent.mouseLocation)
+        isPointerInsidePreview = panel.frame.contains(mouseLocationProvider())
     }
 
     public func closePreview() {
@@ -741,6 +745,7 @@ public final class PreviewHostPanelController: NSObject {
     // MARK: - Private Renderer Mounting & Resource Teardown
 
     private func tearDownActiveMediaAndViews() {
+        lastLoadedPackageSummary = nil
         // 1. 立即暂停并释放音视频与 MIDI 解码/合成器，杜绝关闭预览后后台残留声音 (TC-PREV-02 / TC-PREV-12)
         if let player = activePlayer {
             player.pause()
@@ -823,17 +828,21 @@ public final class PreviewHostPanelController: NSObject {
             let maxFiles = (mode == .hoverDebounced) ? 600 : 2_000
             let maxEntries = (mode == .hoverDebounced) ? 12 : 40
             let allowInspect = (mode == .spaceBarPinned)
+            let capturedLangScope = L10n.currentIsolatedScope
             folderLoadTask = Task { @MainActor [weak self] in
                 let pkgSummary = await Task.detached(priority: .userInitiated) {
-                    PackageBundleInspector.inspect(
-                        at: pkgURL,
-                        maxScannedFiles: maxFiles,
-                        maxListedReadOnlyEntries: maxEntries
-                    )
+                    L10n.withExistingIsolatedScope(capturedLangScope) {
+                        PackageBundleInspector.inspect(
+                            at: pkgURL,
+                            maxScannedFiles: maxFiles,
+                            maxListedReadOnlyEntries: maxEntries
+                        )
+                    }
                 }.value
                 guard let self, !Task.isCancelled, self.activeNode?.url == pkgURL, let host = self.contentHostContainer else {
                     return
                 }
+                self.lastLoadedPackageSummary = pkgSummary
                 let verBadge = pkgSummary.shortVersion.map { " · v\($0)" } ?? ""
                 self.subtitleBadgeLabel?.stringValue = "\(L10n.tr("原子包", "Bundle"))\(verBadge)"
                 self.activeSwiftUIHostingView?.removeFromSuperview()

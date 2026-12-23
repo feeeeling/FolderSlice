@@ -41,15 +41,83 @@ public enum L10n {
         var revision: UInt64 = 0
     }
 
+    public final class ScopedPreferenceBox: Sendable {
+        private let lock: OSAllocatedUnfairLock<AppLanguagePreference>
+
+        public init(_ initial: AppLanguagePreference) {
+            self.lock = OSAllocatedUnfairLock(initialState: initial)
+        }
+
+        fileprivate var preference: AppLanguagePreference {
+            get { lock.withLock { $0 } }
+            set { lock.withLock { $0 = newValue } }
+        }
+    }
+
+    @TaskLocal private static var scopedPreferenceBox: ScopedPreferenceBox?
     private static let stateLock = OSAllocatedUnfairLock(initialState: State())
 
     public static let languageDidChangeNotification = Notification.Name("com.folderslice.app.languageDidChange")
 
+    /// 捕获当前协程树的隔离语言槽位（供 `Task.detached` 等脱离结构化协程树的后台任务显式透传语言上下文）。
+    public static var currentIsolatedScope: ScopedPreferenceBox? {
+        scopedPreferenceBox
+    }
+
+    /// 在 `Task.detached` 或外部回调中恢复先前捕获的隔离语言槽位。
+    public static func withExistingIsolatedScope<T>(
+        _ scope: ScopedPreferenceBox?,
+        operation: () throws -> T
+    ) rethrows -> T {
+        try $scopedPreferenceBox.withValue(scope, operation: operation)
+    }
+
+    /// 在并发测试套件中创建协程树级隔离语言作用域，避免跨 Suite 并行修改全局 `L10n.preference` 产生竞态。
+    public static func withIsolatedLanguageScope<T>(
+        initial: AppLanguagePreference = .system,
+        operation: () throws -> T
+    ) rethrows -> T {
+        try $scopedPreferenceBox.withValue(ScopedPreferenceBox(initial), operation: operation)
+    }
+
+    /// 在异步并发测试套件中创建协程树级隔离语言作用域，子 `Task` 自动继承该隔离槽位。
+    #if compiler(>=6.2)
+    public nonisolated(nonsending) static func withIsolatedLanguageScope<T>(
+        initial: AppLanguagePreference = .system,
+        operation: nonisolated(nonsending) () async throws -> T
+    ) async rethrows -> T {
+        try await $scopedPreferenceBox.withValue(ScopedPreferenceBox(initial), operation: operation)
+    }
+    #else
+    public static func withIsolatedLanguageScope<T>(
+        initial: AppLanguagePreference = .system,
+        isolation: isolated (any Actor)? = #isolation,
+        operation: () async throws -> T
+    ) async rethrows -> T {
+        try await $scopedPreferenceBox.withValue(
+            ScopedPreferenceBox(initial),
+            operation: operation,
+            isolation: isolation
+        )
+    }
+    #endif
+
     public static var preference: AppLanguagePreference {
         get {
-            stateLock.withLock { $0.preference }
+            if let scoped = scopedPreferenceBox {
+                return scoped.preference
+            }
+            return stateLock.withLock { $0.preference }
         }
         set {
+            if let scoped = scopedPreferenceBox {
+                let old = scoped.preference
+                guard old != newValue else { return }
+                scoped.preference = newValue
+                stateLock.withLock { $0.revision &+= 1 }
+                NotificationCenter.default.post(name: languageDidChangeNotification, object: newValue)
+                return
+            }
             let changed = stateLock.withLock { state -> Bool in
                 guard state.preference != newValue else { return false }
                 state.preference = newValue
@@ -67,7 +135,7 @@ public enum L10n {
     }
 
     public static var activeLanguage: AppLanguageCode {
-        let pref = stateLock.withLock { $0.preference }
+        let pref = preference
         switch pref {
         case .zhHans:
             return .zhHans

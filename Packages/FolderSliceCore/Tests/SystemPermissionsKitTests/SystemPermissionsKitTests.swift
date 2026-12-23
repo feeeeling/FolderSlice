@@ -50,7 +50,7 @@ private final class MockPermissionProber: PermissionProbing, @unchecked Sendable
     }
 }
 
-@Suite("SystemPermissionsKit TCC & Bookmark Tests")
+@Suite("SystemPermissionsKit TCC & Bookmark Tests", .serialized)
 struct SystemPermissionsKitTests {
     @Test("Snapshot A -> B -> C permission state transitions and deep-link fallback")
     func permissionLifecycleAndFallback() async {

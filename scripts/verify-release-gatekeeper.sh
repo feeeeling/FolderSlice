@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 set -euo pipefail
 
-# Phase 3 (v1.1.0) 代码签名、Hardened Runtime、最小 Entitlements、多语言资源与公证核验脚本
+# Phase 5 (v1.3.0) 代码签名、Hardened Runtime、最小 Entitlements、AppIcon、多语言资源与公证核验脚本
 # 严格对齐 docs/03-permissions-and-distribution.md §4 与 docs/05-mac-vm-verification-plan.md §3
 
 APP_BUNDLE="${1:-dist/FolderSlice.app}"
@@ -55,6 +55,9 @@ REQUIRED_PLIST_KEYS=(
   "SUFeedURL"
   "SUPublicEDKey"
   "SUEnableAutomaticChecks"
+  "CFBundleIconName"
+  "CFBundleURLTypes"
+  "NSServices"
 )
 for pkey in "${REQUIRED_PLIST_KEYS[@]}"; do
   if ! /usr/libexec/PlistBuddy -c "Print :${pkey}" "${INFO_PLIST}" >/dev/null 2>&1; then
@@ -69,6 +72,14 @@ BUILD_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${INFO_PLIST}"
 echo "Info.plist verified: version=${SHORT_VER} (${BUILD_VER}), LSMinimumSystemVersion=${MIN_OS}"
 
 RESOURCES_DIR="${APP_BUNDLE}/Contents/Resources"
+if [[ -s "${RESOURCES_DIR}/AppIcon.icns" ]]; then
+  ICON_BYTES="$(stat -f%z "${RESOURCES_DIR}/AppIcon.icns")"
+  echo "AppIcon verified (${RESOURCES_DIR}/AppIcon.icns, ${ICON_BYTES} bytes)."
+else
+  echo "ERROR: Compiled macOS application icon (${RESOURCES_DIR}/AppIcon.icns) is missing or empty!" >&2
+  exit 1
+fi
+
 if [[ -f "${RESOURCES_DIR}/Localizable.loctable" ]] || [[ -d "${RESOURCES_DIR}/zh-Hans.lproj" && -d "${RESOURCES_DIR}/en.lproj" ]]; then
   echo "Localization resources verified (zh-Hans & en String Catalog compiled into Resources)."
 else
@@ -81,7 +92,15 @@ if [[ -d "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework" ]]; then
   codesign --verify --deep --strict "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
 fi
 
-echo "==> [5/5] Gatekeeper & Notarization assessment..."
+echo "==> [5/5] Gatekeeper, DMG integrity & Notarization assessment..."
+if [[ -n "${DMG_PATH}" ]]; then
+  if [[ ! -s "${DMG_PATH}" ]]; then
+    echo "ERROR: Distributable DMG is missing or empty at ${DMG_PATH}!" >&2
+    exit 1
+  fi
+  hdiutil verify "${DMG_PATH}" >/dev/null
+  echo "DMG CRC32 & UDZO image structure verified (${DMG_PATH})."
+fi
 if [[ "${REQUIRE_NOTARIZED}" == "1" ]]; then
   spctl --assess -vv --type execute "${APP_BUNDLE}"
   xcrun stapler validate "${APP_BUNDLE}"
@@ -96,4 +115,4 @@ else
   fi
 fi
 
-echo "All Phase 3 (v${SHORT_VER}) signature, Hardened Runtime, localization & security checks PASSED."
+echo "All Phase 5 (v${SHORT_VER}) signature, Hardened Runtime, AppIcon, localization & security checks PASSED."

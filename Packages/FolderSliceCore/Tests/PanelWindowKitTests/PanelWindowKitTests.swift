@@ -1,7 +1,7 @@
 import AppKit
 import FileIndexEngine
 import Foundation
-import PanelWindowKit
+@testable import PanelWindowKit
 import StorageSettingsKit
 import Testing
 
@@ -116,7 +116,11 @@ struct PanelWindowKitTests {
     @MainActor
     func slicePanelKeyEquivalentsAndInboundDropRouting() {
         let controller = PanelWindowController()
+        controller.voiceOverEnabledProvider = { false }
         let panel = controller.underlyingPanelForTesting
+        controller.mouseLocationProvider = { [weak panel] in
+            panel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? CGPoint(x: 600, y: 500)
+        }
 
         let event = TriggerEvent(
             source: .globalHotKey,
@@ -328,6 +332,10 @@ struct PanelWindowKitTests {
         model.onNavigateUpParentFolder = { parentNavCount += 1 }
         model.onMoveNodesToTrash = { trashBatchCount += $0.count }
 
+        controller.voiceOverEnabledProvider = { false }
+        controller.mouseLocationProvider = { [weak panel] in
+            panel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? CGPoint(x: 500, y: 500)
+        }
         controller.showPanel(near: hotKeyEvent, mode: .freeFloating)
         #expect(controller.focusMode == .passiveNonActivating)
 
@@ -553,7 +561,13 @@ struct PanelWindowKitTests {
     @Test("Phase 3 F-21 & F-22: VoiceOver full keyboard loop (Wake -> Search -> Space Preview -> Keyboard Context Menu -> Creator Tools submenu) & bilingual zh-Hans/en switching")
     @MainActor
     func phase3VoiceOverKeyboardLoopCreatorToolsMenuAndBilingualSwitching() throws {
-        defer { L10n.preference = .system }
+        try L10n.withIsolatedLanguageScope(initial: .system) {
+            try runPhase3VoiceOverKeyboardLoopCreatorToolsMenuAndBilingualSwitching()
+        }
+    }
+
+    @MainActor
+    private func runPhase3VoiceOverKeyboardLoopCreatorToolsMenuAndBilingualSwitching() throws {
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("PanelVoiceOverTest_\(UUID().uuidString)", isDirectory: true)
@@ -620,8 +634,12 @@ struct PanelWindowKitTests {
             invokedBatch = batch
         }
 
-        // 1. Hotkey Wake (< 50ms budget) & Accessibility Window Label
+        // 1. Hotkey Wake (< 50ms budget) & Accessibility Window Label + VoiceOver auto-promotion contract
         L10n.preference = .zhHans
+        controller.voiceOverEnabledProvider = { false }
+        controller.mouseLocationProvider = { [weak panel] in
+            panel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? CGPoint(x: 640, y: 480)
+        }
         let wakeEvent = TriggerEvent(
             source: .globalHotKey,
             edge: nil,
@@ -630,8 +648,15 @@ struct PanelWindowKitTests {
         )
         controller.showPanel(near: wakeEvent, mode: .freeFloating)
         #expect(controller.isVisible == true)
+        #expect(controller.focusMode == .passiveNonActivating)
         #expect(controller.lastWakeLatencyMilliseconds < 50.0)
         #expect(panel.accessibilityLabel() == "文件夹夹悬浮工作台")
+
+        // When VoiceOver is enabled, .globalHotKey wake automatically promotes to .explicitKeySearch without NSApp.activate
+        controller.voiceOverEnabledProvider = { true }
+        controller.showPanel(near: wakeEvent, mode: .freeFloating)
+        #expect(controller.focusMode == .explicitKeySearch)
+        controller.voiceOverEnabledProvider = { false }
 
         // 2. Search promotion (⌘F) -> Search field accessibility identifier -> Move focus down to file list
         controller.transitionFocus(to: .explicitKeySearch)
@@ -746,6 +771,317 @@ struct PanelWindowKitTests {
         #else
         #expect(model.shouldShowInputMonitoringBanner == true)
         #endif
+
+        controller.hidePanel(animated: false)
+    }
+
+    @Test("Phase 4 F-25 & F-26: SlicePanel file clipboard/tag shortcuts (⌘A, ⌘C, ⌘V, ⌥⌘V, ⌘D, ⌃1, ⌃0) vs Search NSTextView guard, and Context Menu Finder Tags + Open With")
+    @MainActor
+    func phase4FileClipboardShortcutsFinderTagsMenuAndSelectionSummary() throws {
+        try L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try runPhase4FileClipboardShortcutsFinderTagsMenuAndSelectionSummary()
+        }
+    }
+
+    @MainActor
+    private func runPhase4FileClipboardShortcutsFinderTagsMenuAndSelectionSummary() throws {
+
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePanelPhase4Test_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        let txtURL = sandbox.appendingPathComponent("readme.txt")
+        let imgURL = sandbox.appendingPathComponent("hero.png")
+        try Data("hello".utf8).write(to: txtURL)
+        try Data("world_png".utf8).write(to: imgURL)
+
+        let now = Date()
+        let node1 = FileNode(
+            id: txtURL.path,
+            url: txtURL,
+            name: "readme.txt",
+            isDirectory: false,
+            isPackage: false,
+            isSymlinkOrAlias: false,
+            isBrokenLink: false,
+            isICloudDataless: false,
+            contentTypeIdentifier: "public.plain-text",
+            fileSize: 1_200,
+            modifiedAt: now,
+            createdAt: now,
+            finderTagColors: [FinderTagColor.red.rawValue]
+        )
+        let node2 = FileNode(
+            id: imgURL.path,
+            url: imgURL,
+            name: "hero.png",
+            isDirectory: false,
+            isPackage: false,
+            isSymlinkOrAlias: false,
+            isBrokenLink: false,
+            isICloudDataless: false,
+            contentTypeIdentifier: "public.png",
+            fileSize: 4_800,
+            modifiedAt: now,
+            createdAt: now,
+            finderTagColors: []
+        )
+
+        let controller = PanelWindowController()
+        let model = controller.model
+        model.groups = [FolderGroup(name: "工作台", sources: [])]
+        model.activeGroupID = model.groups.first?.id
+        model.displayedNodes = [node1, node2]
+        model.selectSingle(node1.id)
+
+        var copiedNames: [String] = []
+        var pastedMoveFlags: [Bool] = []
+        var duplicatedNames: [String] = []
+        var toggledTags: [(FinderTagColor, [String])] = []
+        var clearedTagNames: [String] = []
+
+        model.onCopyNodesToClipboard = { nodes in copiedNames = nodes.map(\.name) }
+        model.onPasteFilesFromClipboard = { moveFlag in pastedMoveFlags.append(moveFlag) }
+        model.onDuplicateNodes = { nodes in duplicatedNames = nodes.map(\.name) }
+        model.onToggleFinderTagOnNodes = { color, nodes in toggledTags.append((color, nodes.map(\.name))) }
+        model.onClearFinderTagsOnNodes = { nodes in clearedTagNames = nodes.map(\.name) }
+
+        let wakeEvent = TriggerEvent(source: .globalHotKey, edge: nil, screenDisplayID: 1, appKitCursorPoint: CGPoint(x: 500, y: 400))
+        controller.showPanel(near: wakeEvent, mode: .freeFloating)
+        controller.transitionFocus(to: .explicitKeyNavigation)
+        let panel = controller.underlyingPanelForTesting
+
+        func sendKey(_ char: String, keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+            guard let ev = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: flags,
+                timestamp: 0,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                characters: char,
+                charactersIgnoringModifiers: char,
+                isARepeat: false,
+                keyCode: keyCode
+            ) else { return false }
+            return panel.performKeyEquivalent(with: ev)
+        }
+
+        // 1. ⌘A selects all displayed nodes and computes selectedTotalFileBytes = 6,000
+        #expect(sendKey("a", keyCode: 0, flags: [.command]) == true)
+        #expect(model.selectedDisplayedNodes.count == 2)
+        #expect(model.selectedTotalFileBytes == 6_000)
+
+        // 2. ⌘C copies selected files, ⌘V pastes copy (false), ⌥⌘V moves (true), ⌘D duplicates
+        #expect(sendKey("c", keyCode: 8, flags: [.command]) == true)
+        #expect(copiedNames == ["readme.txt", "hero.png"])
+
+        #expect(sendKey("v", keyCode: 9, flags: [.command]) == true)
+        #expect(sendKey("v", keyCode: 9, flags: [.command, .option]) == true)
+        #expect(pastedMoveFlags == [false, true])
+
+        #expect(sendKey("d", keyCode: 2, flags: [.command]) == true)
+        #expect(duplicatedNames == ["readme.txt", "hero.png"])
+
+        // 3. ⌃1 toggles FinderTagColor.displayOrdered[0] (.red), ⌃0 clears color tags
+        #expect(sendKey("1", keyCode: 18, flags: [.control]) == true)
+        #expect(toggledTags.count == 1)
+        #expect(toggledTags[0].0 == .red)
+        #expect(toggledTags[0].1 == ["readme.txt", "hero.png"])
+
+        #expect(sendKey("0", keyCode: 29, flags: [.control]) == true)
+        #expect(clearedTagNames == ["readme.txt", "hero.png"])
+
+        // 4. Multi-select context menu shows mixed state (.mixed) for Red tag (node1 has Red, node2 does not),
+        //    and single-file context menu exposes "打开方式" (Open With) + "拷贝项目 (⌘C)" + "创建副本 (⌘D)"!
+        let batchMenu = try #require(controller.presentContextMenuForSelectedNode(actuallyPopUp: false))
+        let batchTagRoot = try #require(batchMenu.items.first(where: { $0.title == "Finder 标签" }))
+        let batchRedItem = try #require(batchTagRoot.submenu?.items.first(where: { $0.title.contains("红色") }))
+        #expect(batchRedItem.state == .mixed)
+        #expect(batchMenu.items.contains(where: { $0.title.contains("拷贝 2 个项目") }))
+        #expect(batchMenu.items.contains(where: { $0.title.contains("创建 2 个项目的副本") }))
+
+        model.selectSingle(node1.id)
+        let singleMenu = try #require(controller.presentContextMenuForSelectedNode(actuallyPopUp: false))
+        #expect(singleMenu.items.contains(where: { $0.title == "打开方式" }))
+        let singleTagRoot = try #require(singleMenu.items.first(where: { $0.title == "Finder 标签" }))
+        let singleRedItem = try #require(singleTagRoot.submenu?.items.first(where: { $0.title.contains("红色") }))
+        #expect(singleRedItem.state == .on)
+
+        // 5. Critical Guard: when Search NSSearchField is active (firstResponder is NSTextView), ⌘C edits text and MUST NOT fire onCopyNodesToClipboard!
+        copiedNames.removeAll()
+        controller.transitionFocus(to: .explicitKeySearch)
+        #expect(panel.firstResponder is NSTextView)
+        _ = sendKey("c", keyCode: 8, flags: [.command])
+        #expect(copiedNames.isEmpty)
+
+        // 6. Regression: Selection pruning repairs anchor when primary selected node is filtered out
+        model.displayedNodes = [node1, node2]
+        model.selectAllDisplayedNodes()
+        #expect(model.selectedNodeID == node1.id)
+        model.displayedNodes = [node2]
+        model.pruneSelectionToDisplayedNodes()
+        #expect(model.selectedNodeIDs == [node2.id])
+        #expect(model.selectedNodeID == node2.id)
+
+        // 7. Regression: Outbound drag bridges live to @Observable model.isOutboundDragActive (so empty-pin groups reveal Drop-to-Pin strip!)
+        #expect(model.isOutboundDragActive == false)
+        controller.dragDropCoordinator.onDraggingSessionActiveChanged?(true)
+        #expect(model.isOutboundDragActive == true)
+        controller.dragDropCoordinator.onDraggingSessionActiveChanged?(false)
+        #expect(model.isOutboundDragActive == false)
+
+        // 8. Regression: DropZoneNSView negotiates both .link and copy-only [.copy] sourceMasks, rejects .fcpbundle when requiresDirectoriesOnly == true, and clears hover state on drop
+        final class StubDraggingInfo: NSObject, NSDraggingInfo {
+            let board: NSPasteboard
+            let mask: NSDragOperation
+            init(board: NSPasteboard, mask: NSDragOperation) {
+                self.board = board
+                self.mask = mask
+            }
+            var draggingDestinationWindow: NSWindow? { nil }
+            var draggingSourceOperationMask: NSDragOperation { mask }
+            var draggingLocation: NSPoint { .zero }
+            var draggedImageLocation: NSPoint { .zero }
+            var draggedImage: NSImage? { nil }
+            var draggingPasteboard: NSPasteboard { board }
+            var draggingSource: Any? { nil }
+            var draggingSequenceNumber: Int { 1 }
+            func slideDraggedImage(to _: NSPoint) {}
+            override func namesOfPromisedFilesDropped(atDestination _: URL) -> [String]? { nil }
+            var draggingFormation: NSDraggingFormation = .default
+            var animatesToDestination: Bool = false
+            var numberOfValidItemsForDrop: Int = 1
+            func enumerateDraggingItems(
+                options _: NSDraggingItemEnumerationOptions,
+                for _: NSView?,
+                classes _: [AnyClass],
+                searchOptions _: [NSPasteboard.ReadingOptionKey: Any],
+                using _: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+            ) {}
+            var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+            func resetSpringLoading() {}
+        }
+
+        let dragBoard = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.dropzone.\(UUID().uuidString)"))
+        defer { dragBoard.releaseGlobally() }
+        let realSubDir = sandbox.appendingPathComponent("RealFolder", isDirectory: true)
+        let fcpPkgDir = sandbox.appendingPathComponent("Edit.fcpbundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: realSubDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fcpPkgDir, withIntermediateDirectories: true)
+        dragBoard.clearContents()
+        dragBoard.writeObjects([realSubDir as NSURL, fcpPkgDir as NSURL, txtURL as NSURL])
+
+        let dropView = FileURLDropZoneOverlay.DropZoneNSView(frame: NSRect(x: 0, y: 0, width: 120, height: 32))
+        dropView.requiresDirectoriesOnly = true
+        var hoveredFlag = false
+        var droppedURLs: [URL] = []
+        var didConcludePanelHover = false
+        dropView.onHoverChanged = { hoveredFlag = $0 }
+        dropView.onDropURLs = { urls in
+            droppedURLs = urls
+            return true
+        }
+        dropView.onConcludePanelDragHover = { didConcludePanelHover = true }
+
+        // Copy-only external source ([.copy], no .link) MUST negotiate .copy instead of failing with []!
+        let copyOnlyInfo = StubDraggingInfo(board: dragBoard, mask: [.copy])
+        #expect(dropView.draggingEntered(copyOnlyInfo) == .copy)
+        #expect(hoveredFlag == true)
+        #expect(dropView.performDragOperation(copyOnlyInfo) == true)
+        #expect(hoveredFlag == false)
+        #expect(didConcludePanelHover == true)
+        #expect(droppedURLs.map(\.lastPathComponent) == ["RealFolder"])
+
+        // 9. Regression: Recents mode hides "新建文件夹" while preserving "重命名" and "移到废纸篓" in context menu
+        model.isRecentsModeActive = true
+        let recentsMenu = NodeContextMenuBuilder.shared.buildMenuWithClosures(
+            node: node1,
+            batch: [node1],
+            isPinned: false,
+            onOpen: {},
+            onQuickLook: {},
+            onTogglePin: {},
+            onRevealInFinder: {},
+            onCopyPOSIX: {},
+            onCopyEscaped: {},
+            onCopyName: {},
+            onInvokeCreatorTool: nil,
+            onBeginRename: {},
+            onCreateNewFolder: nil,
+            onMoveToTrash: {}
+        )
+        #expect(recentsMenu.items.contains(where: { $0.title.contains("重命名") }) == true)
+        #expect(recentsMenu.items.contains(where: { $0.title.contains("移到废纸篓") }) == true)
+        #expect(recentsMenu.items.contains(where: { $0.title.contains("新建文件夹") }) == false)
+
+        // 10. Phase 5 F-29 & F-30: Per-source layout override indicator & zero-polling dynamic ClipboardScratchpadMenuButton menu builder
+        var customSrc = FolderSource(
+            displayName: "Screenshots",
+            bookmark: BookmarkRecord(bookmarkData: Data(), lastKnownPath: sandbox.path),
+            preferredViewModeOverride: .grid,
+            preferredSortFieldOverride: .modifiedAt,
+            preferredSortAscendingOverride: false
+        )
+        model.groups = [FolderGroup(name: "Work", sources: [customSrc])]
+        model.activeGroupID = model.groups.first?.id
+        model.selectedSourceID = customSrc.id
+        #expect(model.activeSourceHasCustomLayoutOverride == true)
+        customSrc.clearCustomLayoutOverrides()
+        model.groups = [FolderGroup(name: "Work", sources: [customSrc])]
+        model.activeGroupID = model.groups.first?.id
+        model.selectedSourceID = customSrc.id
+        #expect(model.activeSourceHasCustomLayoutOverride == false)
+
+        let scratchButton = ClipboardScratchpadMenuButton.ScratchpadPopUpButton(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        var triggeredImageFormat: ScratchpadImageFormat?
+        var triggeredTextFormat: ScratchpadTextFormat?
+        model.onMaterializeClipboardImage = { triggeredImageFormat = $0 }
+        model.onMaterializeClipboardText = { triggeredTextFormat = $0 }
+
+        model.onInspectClipboardScratchpad = { .inMemoryImage(pixelWidth: 1440, pixelHeight: 900) }
+        model.onInspectClipboardCompanionTextCount = { nil }
+        let imgScratchMenu = scratchButton.buildScratchpadMenu(for: model)
+        #expect(imgScratchMenu.items.contains(where: { $0.title.contains("1440×900") }))
+        #expect(!imgScratchMenu.items.contains(where: { $0.title.contains(".md") }))
+        let webpScratchItem = try #require(imgScratchMenu.items.first(where: { $0.title.contains(".webp") }))
+        _ = webpScratchItem.target?.perform(webpScratchItem.action, with: webpScratchItem)
+        #expect(triggeredImageFormat == .webp)
+
+        // Mixed bitmap + companion text (Numbers/Keynote/Safari) exposes BOTH image formats AND Markdown/plain-text items!
+        model.onInspectClipboardCompanionTextCount = { 84 }
+        let mixedScratchMenu = scratchButton.buildScratchpadMenu(for: model)
+        #expect(mixedScratchMenu.items.contains(where: { $0.title.contains("1440×900") }))
+        let mixedMdItem = try #require(mixedScratchMenu.items.first(where: { $0.title.contains(".md") }))
+        _ = mixedMdItem.target?.perform(mixedMdItem.action, with: mixedMdItem)
+        #expect(triggeredTextFormat == .markdown)
+        triggeredTextFormat = nil
+        model.onInspectClipboardCompanionTextCount = { nil }
+
+        model.onInspectClipboardScratchpad = { .inMemoryText(characterCount: 256) }
+        let txtScratchMenu = scratchButton.buildScratchpadMenu(for: model)
+        #expect(txtScratchMenu.items.contains(where: { $0.title.contains("256") }))
+        let mdScratchItem = try #require(txtScratchMenu.items.first(where: { $0.title.contains(".md") }))
+        _ = mdScratchItem.target?.perform(mdScratchItem.action, with: mdScratchItem)
+        #expect(triggeredTextFormat == .markdown)
+
+        // Right-mouse-down on SlicePanel automatically bumps clipboardInspectionRevision so SwiftUI background .contextMenu invalidates stale pasteboard state!
+        let revBeforeRightClick = model.clipboardInspectionRevision
+        if let rightClickEvent = NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: NSPoint(x: 40, y: 40),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1.0
+        ) {
+            panel.sendEvent(rightClickEvent)
+        }
+        #expect(model.clipboardInspectionRevision > revBeforeRightClick)
 
         controller.hidePanel(animated: false)
     }

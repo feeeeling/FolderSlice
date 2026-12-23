@@ -95,7 +95,11 @@ public final class PanelWindowController: PanelWindowControlling {
     public var onVisibilityChanged: ((Bool) -> Void)?
     public var onFocusModeChanged: ((PanelFocusMode) -> Void)?
     public var onPinWindowLevelModeChanged: ((PinWindowLevelMode) -> Void)?
+    public var onOutboundDragConcluded: (() -> Void)?
+    public var onInboundDragConcluded: ((Bool) -> Void)?
     public private(set) var lastWakeLatencyMilliseconds: Double = 0.0
+    public var mouseLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    public var voiceOverEnabledProvider: @MainActor () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
 
     private final class PanelGeometryDelegate: NSObject, NSWindowDelegate {
         weak var owner: PanelWindowController?
@@ -250,6 +254,7 @@ public final class PanelWindowController: PanelWindowControlling {
         focusMode = .passiveNonActivating
         panel.allowKeyFocus = false
         panel.setAccessibilityLabel(L10n.tr("文件夹夹悬浮工作台", "Folder Slice Floating Workspace"))
+        model.bumpClipboardInspectionRevision()
         panel.orderFrontRegardless()
 
         let elapsed = ContinuousClock.now - wakeStart
@@ -262,12 +267,12 @@ public final class PanelWindowController: PanelWindowControlling {
 
         // VoiceOver 无障碍自动焦点衔接（F-22）：当系统启用了 VoiceOver 且用户主动按下全局快捷键呼出时，
         // 自动切入受控键入模式（不调用 NSApp.activate，按 Esc 立即归还原应用焦点），支持零鼠标完成“唤醒 -> 搜索 -> Space 预览 -> 右键菜单”。
-        if event.source == .globalHotKey && NSWorkspace.shared.isVoiceOverEnabled {
+        if event.source == .globalHotKey && voiceOverEnabledProvider() {
             transitionFocus(to: .explicitKeySearch)
         }
 
         syncMultiSlotHandles()
-        isPointerInsidePanel = panel.frame.contains(NSEvent.mouseLocation)
+        isPointerInsidePanel = panel.frame.contains(mouseLocationProvider())
         onVisibilityChanged?(true)
 
         // 若为边缘手势/拖拽唤醒且指针因系统菜单栏或 Dock 偏移尚未落入面板矩形内，启动宽限期自动收起兜底，防止用户取消进入后面板永久滞留
@@ -278,7 +283,7 @@ public final class PanelWindowController: PanelWindowControlling {
             postWakeGraceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(graceMs))
                 guard let self, !Task.isCancelled else { return }
-                self.isPointerInsidePanel = self.slicePanel?.frame.contains(NSEvent.mouseLocation) ?? false
+                self.isPointerInsidePanel = self.slicePanel?.frame.contains(self.mouseLocationProvider()) ?? false
                 if !self.isPointerInsidePanel {
                     self.scheduleAutoHideIfEligible()
                 }
@@ -338,7 +343,7 @@ public final class PanelWindowController: PanelWindowControlling {
                     panel.orderFrontRegardless()
                     CATransaction.commit()
                 }
-                isPointerInsidePanel = panel.frame.contains(NSEvent.mouseLocation)
+                isPointerInsidePanel = panel.frame.contains(mouseLocationProvider())
                 if !isPointerInsidePanel && !previewHostController.isPointerInsidePreview {
                     scheduleAutoHideIfEligible()
                 }
@@ -356,11 +361,14 @@ public final class PanelWindowController: PanelWindowControlling {
             // 注意：仅调用 panel.makeKey() 接收键盘事件，绝不调用 NSApp.activate，系统菜单栏仍归属原工作应用
             if panel.isVisible {
                 panel.makeKey()
-                if mode == .explicitKeySearch,
-                   let searchField = Self.findFirstSearchField(in: panel.contentView),
-                   panel.firstResponder !== searchField.currentEditor()
-                {
-                    panel.makeFirstResponder(searchField)
+                if mode == .explicitKeySearch {
+                    // 确保 SwiftUI NSHostingView 已完成首帧子树布局，使 NSSearchField 立即可被定位并挂载 Field Editor (NSTextView)
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                    if let searchField = Self.findFirstSearchField(in: panel.contentView),
+                       panel.firstResponder !== searchField.currentEditor()
+                    {
+                        panel.makeFirstResponder(searchField)
+                    }
                 }
             }
         }
@@ -577,12 +585,14 @@ public final class PanelWindowController: PanelWindowControlling {
 
     /// 结束外部文件拖入会话；若未落盘取消（ESC / 拖离面板）且此前已发生弹簧加载深入子目录，则安全回退至起始目录（F-20 / TC-DRAG-08）。
     public func handleInboundDragSessionConcluded(didCommitDrop: Bool) {
+        model.isAnyFileDragOverPanel = false
         model.isInboundDragHovering = false
         model.hoveredDropFolderNodeID = nil
         if let rollbackOriginURL = dragDropCoordinator.springLoadedController.endSession(didCommitDrop: didCommitDrop) {
             model.onNavigateToBreadcrumbURL?(rollbackOriginURL)
         }
-        isPointerInsidePanel = slicePanel?.frame.contains(NSEvent.mouseLocation) ?? false
+        isPointerInsidePanel = slicePanel?.frame.contains(mouseLocationProvider()) ?? false
+        onInboundDragConcluded?(didCommitDrop)
         scheduleAutoHideIfEligible()
     }
 
@@ -644,11 +654,13 @@ public final class PanelWindowController: PanelWindowControlling {
 
         dragDropCoordinator.onDraggingSessionActiveChanged = { [weak self] isDragging in
             guard let self else { return }
+            self.model.isOutboundDragActive = isDragging
             if isDragging {
                 self.cancelAutoHideTimer()
                 self.previewHostController.cancelHoverPreview(closeIfHoverMode: true)
             } else {
-                self.isPointerInsidePanel = self.slicePanel?.frame.contains(NSEvent.mouseLocation) ?? false
+                self.isPointerInsidePanel = self.slicePanel?.frame.contains(self.mouseLocationProvider()) ?? false
+                self.onOutboundDragConcluded?()
                 self.scheduleAutoHideIfEligible()
             }
         }
@@ -670,7 +682,7 @@ public final class PanelWindowController: PanelWindowControlling {
             if self.focusMode == .explicitKeyNavigation {
                 self.transitionFocus(to: .passiveNonActivating)
             }
-            self.isPointerInsidePanel = self.slicePanel?.frame.contains(NSEvent.mouseLocation) ?? false
+            self.isPointerInsidePanel = self.slicePanel?.frame.contains(self.mouseLocationProvider()) ?? false
             self.scheduleAutoHideIfEligible()
         }
 
@@ -803,8 +815,50 @@ public final class PanelWindowController: PanelWindowControlling {
             self?.presentContextMenuForSelectedNode()
         }
 
+        panel.onWillPresentContextMenu = { [weak self] in
+            self?.model.bumpClipboardInspectionRevision()
+        }
+
         panel.onCycleGroupShortcutPressed = { [weak self] forward in
             self?.cycleActiveGroup(forward: forward)
+        }
+
+        // Phase 4 F-26: Native File Clipboard (⌘C / ⌘V / ⌥⌘V), Select All (⌘A), Duplicate (⌘D) & Finder Color Tags (⌃0..⌃7)
+        panel.onSelectAllNodesPressed = { [weak self] in
+            self?.model.selectAllDisplayedNodes()
+        }
+
+        panel.onCopySelectedNodesPressed = { [weak self] in
+            guard let self else { return }
+            let selected = self.model.selectedDisplayedNodes
+            guard !selected.isEmpty else { return }
+            self.model.onCopyNodesToClipboard?(selected)
+        }
+
+        panel.onPasteFilesPressed = { [weak self] moveInsteadOfCopy in
+            self?.model.onPasteFilesFromClipboard?(moveInsteadOfCopy)
+        }
+
+        panel.onDuplicateSelectedNodesPressed = { [weak self] in
+            guard let self else { return }
+            let selected = self.model.selectedDisplayedNodes
+            guard !selected.isEmpty else { return }
+            self.model.onDuplicateNodes?(selected)
+        }
+
+        panel.onToggleFinderTagShortcutPressed = { [weak self] tagColor in
+            guard let self else { return }
+            var selected = self.model.selectedDisplayedNodes
+            if selected.isEmpty, let first = self.model.displayedNodes.first {
+                self.model.selectSingle(first.id)
+                selected = [first]
+            }
+            guard !selected.isEmpty else { return }
+            if let tagColor {
+                self.model.onToggleFinderTagOnNodes?(tagColor, selected)
+            } else {
+                self.model.onClearFinderTagsOnNodes?(selected)
+            }
         }
 
         let container = PanelMaterialContainerView(frame: CGRect(origin: .zero, size: initialRect.size))
@@ -820,6 +874,15 @@ public final class PanelWindowController: PanelWindowControlling {
             } else {
                 self.previewHostController.cancelHoverPreview(closeIfHoverMode: true)
                 self.scheduleAutoHideIfEligible()
+            }
+        }
+
+        container.onAnyFileDragOverPanelChanged = { [weak self] isOver in
+            guard let self else { return }
+            self.model.isAnyFileDragOverPanel = isOver
+            if isOver {
+                self.cancelAutoHideTimer()
+                self.previewHostController.cancelHoverPreview(closeIfHoverMode: true)
             }
         }
 
@@ -888,7 +951,7 @@ public final class PanelWindowController: PanelWindowControlling {
         autoHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard let self, !Task.isCancelled else { return }
-            let mouseLoc = NSEvent.mouseLocation
+            let mouseLoc = self.mouseLocationProvider()
             let physicallyInMain = self.slicePanel?.frame.contains(mouseLoc) ?? false
             let physicallyInPreview = self.previewHostController.panelFrame?.contains(mouseLoc) ?? false
             guard !self.isPointerInsidePanel,
@@ -1333,11 +1396,36 @@ final class NodeContextMenuBuilder: NSObject {
         box.handler()
     }
 
-    private func makeActionItem(title: String, action: @escaping @MainActor () -> Void) -> NSMenuItem {
+    private func makeActionItem(
+        title: String,
+        image: NSImage? = nil,
+        state: NSControl.StateValue = .off,
+        action: @escaping @MainActor () -> Void
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(invokeMenuItem(_:)), keyEquivalent: "")
         item.target = self
+        item.image = image
+        item.state = state
         item.representedObject = ClosureMenuActionBox(action)
         return item
+    }
+
+    private static func makeFinderTagSwatchImage(for color: FinderTagColor) -> NSImage {
+        let nsColor: NSColor = switch color {
+        case .gray: .systemGray
+        case .green: .systemGreen
+        case .purple: .systemPurple
+        case .blue: .systemBlue
+        case .yellow: .systemYellow
+        case .red: .systemRed
+        case .orange: .systemOrange
+        }
+        return NSImage(size: NSSize(width: 11, height: 11), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            nsColor.setFill()
+            circle.fill()
+            return true
+        }
     }
 
     func buildMenu(
@@ -1346,17 +1434,23 @@ final class NodeContextMenuBuilder: NSObject {
         isPinned: Bool,
         model: PanelPresentationModel
     ) -> NSMenu {
-        buildMenuWithClosures(
+        let effectiveBatch = batch.isEmpty ? [node] : batch
+        return buildMenuWithClosures(
             node: node,
-            batch: batch,
+            batch: effectiveBatch,
             isPinned: isPinned,
             onOpen: { model.onOpenNode?(node) },
+            onOpenWithApp: { appURL in model.onOpenNodeWithApplication?(node, appURL) },
             onQuickLook: {
                 model.selectSingle(node.id)
                 model.onToggleQuickLook?(node)
             },
             onTogglePin: { model.onTogglePinNode?(node) },
             onRevealInFinder: { model.onRevealInFinder?(node) },
+            onCopyFilesToClipboard: { model.onCopyNodesToClipboard?(effectiveBatch) },
+            onDuplicateFiles: { model.onDuplicateNodes?(effectiveBatch) },
+            onToggleFinderTag: { color, targets in model.onToggleFinderTagOnNodes?(color, targets) },
+            onClearFinderTags: { targets in model.onClearFinderTagsOnNodes?(targets) },
             onCopyPOSIX: { model.onCopyPath?(node) },
             onCopyEscaped: { model.onCopyEscapedPath?(node) },
             onCopyName: { model.onCopyFileName?(node) },
@@ -1367,7 +1461,7 @@ final class NodeContextMenuBuilder: NSObject {
             onCreateNewFolder: { model.onCreateNewFolder?() },
             onMoveToTrash: {
                 if let batchTrash = model.onMoveNodesToTrash {
-                    batchTrash(batch)
+                    batchTrash(effectiveBatch)
                 } else {
                     model.onMoveNodeToTrash?(node)
                 }
@@ -1380,9 +1474,14 @@ final class NodeContextMenuBuilder: NSObject {
         batch: [FileNode],
         isPinned: Bool,
         onOpen: @escaping @MainActor () -> Void,
+        onOpenWithApp: (@MainActor (URL) -> Void)? = nil,
         onQuickLook: @escaping @MainActor () -> Void,
         onTogglePin: @escaping @MainActor () -> Void,
         onRevealInFinder: @escaping @MainActor () -> Void,
+        onCopyFilesToClipboard: (@MainActor () -> Void)? = nil,
+        onDuplicateFiles: (@MainActor () -> Void)? = nil,
+        onToggleFinderTag: (@MainActor (FinderTagColor, [FileNode]) -> Void)? = nil,
+        onClearFinderTags: (@MainActor ([FileNode]) -> Void)? = nil,
         onCopyPOSIX: @escaping @MainActor () -> Void,
         onCopyEscaped: @escaping @MainActor () -> Void,
         onCopyName: @escaping @MainActor () -> Void,
@@ -1403,6 +1502,48 @@ final class NodeContextMenuBuilder: NSObject {
                 action: onOpen
             )
         )
+
+        // Phase 4 F-26: 原生「打开方式 (Open With)」应用生态联动子菜单（仅针对单个本地文件或 Package 包按需懒查询）
+        if effectiveBatch.count == 1,
+           !isPlainFolder,
+           node.isLocalMaterialized,
+           let onOpenWithApp
+        {
+            let candidateApps = NSWorkspace.shared.urlsForApplications(toOpen: node.url)
+            if !candidateApps.isEmpty {
+                let openWithSubmenu = NSMenu(title: L10n.tr("打开方式", "Open With"))
+                let defaultAppURL = NSWorkspace.shared.urlForApplication(toOpen: node.url)?.standardizedFileURL
+                let orderedApps = candidateApps.sorted { lhs, rhs in
+                    let lhsDefault = (lhs.standardizedFileURL == defaultAppURL)
+                    let rhsDefault = (rhs.standardizedFileURL == defaultAppURL)
+                    if lhsDefault != rhsDefault { return lhsDefault }
+                    return lhs.deletingPathExtension().lastPathComponent
+                        .localizedStandardCompare(rhs.deletingPathExtension().lastPathComponent) == .orderedAscending
+                }
+                for (index, appURL) in orderedApps.prefix(10).enumerated() {
+                    let baseName = appURL.deletingPathExtension().lastPathComponent
+                    let isDefault = (index == 0 && appURL.standardizedFileURL == defaultAppURL)
+                    let title = isDefault
+                        ? "\(baseName) (\(L10n.tr("默认", "Default")))"
+                        : baseName
+                    let icon = (NSWorkspace.shared.icon(forFile: appURL.path).copy() as? NSImage)
+                    icon?.size = NSSize(width: 16, height: 16)
+                    openWithSubmenu.addItem(
+                        makeActionItem(title: title, image: icon) {
+                            onOpenWithApp(appURL)
+                        }
+                    )
+                }
+                let openWithRoot = NSMenuItem(
+                    title: L10n.tr("打开方式", "Open With"),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                openWithRoot.submenu = openWithSubmenu
+                contextMenu.addItem(openWithRoot)
+            }
+        }
+
         contextMenu.addItem(
             makeActionItem(
                 title: L10n.tr("快速预览 (Space)", "Quick Preview (Space)"),
@@ -1417,6 +1558,47 @@ final class NodeContextMenuBuilder: NSObject {
                 action: onTogglePin
             )
         )
+
+        // Phase 4 F-26: Finder 7 色标签直接编辑子菜单（支持单选与批量，保留自定义文字标签，支持 ⌃1..⌃7 快捷键）
+        if let onToggleFinderTag, let onClearFinderTags, effectiveBatch.contains(where: \.isLocalMaterialized) {
+            let tagSubmenu = NSMenu(title: L10n.tr("Finder 标签", "Finder Tags"))
+            for (idx, tagColor) in FinderTagColor.displayOrdered.enumerated() {
+                let matchingCount = effectiveBatch.filter { $0.finderTagColors.contains(tagColor.rawValue) }.count
+                let itemState: NSControl.StateValue = if matchingCount == effectiveBatch.count {
+                    .on
+                } else if matchingCount > 0 {
+                    .mixed
+                } else {
+                    .off
+                }
+                let shortcutHint = "⌃\(idx + 1)"
+                tagSubmenu.addItem(
+                    makeActionItem(
+                        title: "\(tagColor.displayName) (\(shortcutHint))",
+                        image: Self.makeFinderTagSwatchImage(for: tagColor),
+                        state: itemState
+                    ) {
+                        onToggleFinderTag(tagColor, effectiveBatch)
+                    }
+                )
+            }
+            let anyHasColorTag = effectiveBatch.contains { !$0.finderTagColors.isEmpty }
+            if anyHasColorTag {
+                tagSubmenu.addItem(.separator())
+                tagSubmenu.addItem(
+                    makeActionItem(title: L10n.tr("清除颜色标签 (⌃0)", "Clear Color Tags (⌃0)")) {
+                        onClearFinderTags(effectiveBatch)
+                    }
+                )
+            }
+            let tagRoot = NSMenuItem(
+                title: L10n.tr("Finder 标签", "Finder Tags"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            tagRoot.submenu = tagSubmenu
+            contextMenu.addItem(tagRoot)
+        }
 
         // Phase 3 F-21: 100% 本地离线创作者工具子菜单（按选中文件类型自适应呈现）
         let creatorActions = PanelPresentationModel.supportedCreatorToolActions(for: effectiveBatch)
@@ -1446,6 +1628,20 @@ final class NodeContextMenuBuilder: NSObject {
 
         contextMenu.addItem(.separator())
 
+        if let onCopyFilesToClipboard {
+            let copyTitle = effectiveBatch.count > 1
+                ? L10n.tr("拷贝 \(effectiveBatch.count) 个项目 (⌘C)", "Copy \(effectiveBatch.count) Items (⌘C)")
+                : L10n.tr("拷贝项目 (⌘C)", "Copy Item (⌘C)")
+            contextMenu.addItem(makeActionItem(title: copyTitle, action: onCopyFilesToClipboard))
+        }
+
+        if let onDuplicateFiles {
+            let dupTitle = effectiveBatch.count > 1
+                ? L10n.tr("创建 \(effectiveBatch.count) 个项目的副本 (⌘D)", "Duplicate \(effectiveBatch.count) Items (⌘D)")
+                : L10n.tr("创建副本 (⌘D)", "Duplicate (⌘D)")
+            contextMenu.addItem(makeActionItem(title: dupTitle, action: onDuplicateFiles))
+        }
+
         contextMenu.addItem(
             makeActionItem(
                 title: L10n.tr("在 Finder 中显示", "Show in Finder"),
@@ -1466,20 +1662,26 @@ final class NodeContextMenuBuilder: NSObject {
         copyRootItem.submenu = copySubmenu
         contextMenu.addItem(copyRootItem)
 
-        if let onBeginRename, let onCreateNewFolder, let onMoveToTrash {
+        if onBeginRename != nil || onCreateNewFolder != nil {
             contextMenu.addItem(.separator())
-            contextMenu.addItem(
-                makeActionItem(
-                    title: L10n.tr("重命名… (Return)", "Rename… (Return)"),
-                    action: onBeginRename
+            if let onBeginRename {
+                contextMenu.addItem(
+                    makeActionItem(
+                        title: L10n.tr("重命名… (Return)", "Rename… (Return)"),
+                        action: onBeginRename
+                    )
                 )
-            )
-            contextMenu.addItem(
-                makeActionItem(
-                    title: L10n.tr("新建文件夹 (⇧⌘N)", "New Folder (⇧⌘N)"),
-                    action: onCreateNewFolder
+            }
+            if let onCreateNewFolder {
+                contextMenu.addItem(
+                    makeActionItem(
+                        title: L10n.tr("新建文件夹 (⇧⌘N)", "New Folder (⇧⌘N)"),
+                        action: onCreateNewFolder
+                    )
                 )
-            )
+            }
+        }
+        if let onMoveToTrash {
             contextMenu.addItem(.separator())
             contextMenu.addItem(
                 makeActionItem(
@@ -1505,9 +1707,14 @@ struct OutboundDragOverlay: NSViewRepresentable {
     var onAccessibilityActivateFocus: (() -> Void)? = nil
     let onDoubleClick: () -> Void
     let onHoverChanged: (Bool) -> Void
+    var onOpenWithApp: (@MainActor (URL) -> Void)? = nil
     let onQuickLook: () -> Void
     let onTogglePin: () -> Void
     let onRevealInFinder: () -> Void
+    var onCopyFilesToClipboard: (@MainActor ([FileNode]) -> Void)? = nil
+    var onDuplicateFiles: (@MainActor ([FileNode]) -> Void)? = nil
+    var onToggleFinderTag: (@MainActor (FinderTagColor, [FileNode]) -> Void)? = nil
+    var onClearFinderTags: (@MainActor ([FileNode]) -> Void)? = nil
     let onCopyPOSIXPath: () -> Void
     let onCopyEscapedPath: () -> Void
     let onCopyFileName: () -> Void
@@ -1536,9 +1743,14 @@ struct OutboundDragOverlay: NSViewRepresentable {
         nsView.onAccessibilityActivateFocus = onAccessibilityActivateFocus
         nsView.onDoubleClick = onDoubleClick
         nsView.onHoverChanged = onHoverChanged
+        nsView.onOpenWithApp = onOpenWithApp
         nsView.onQuickLook = onQuickLook
         nsView.onTogglePin = onTogglePin
         nsView.onRevealInFinder = onRevealInFinder
+        nsView.onCopyFilesToClipboard = onCopyFilesToClipboard
+        nsView.onDuplicateFiles = onDuplicateFiles
+        nsView.onToggleFinderTag = onToggleFinderTag
+        nsView.onClearFinderTags = onClearFinderTags
         nsView.onCopyPOSIXPath = onCopyPOSIXPath
         nsView.onCopyEscapedPath = onCopyEscapedPath
         nsView.onCopyFileName = onCopyFileName
@@ -1563,9 +1775,14 @@ struct OutboundDragOverlay: NSViewRepresentable {
         var onAccessibilityActivateFocus: (() -> Void)?
         var onDoubleClick: (() -> Void)?
         var onHoverChanged: ((Bool) -> Void)?
+        var onOpenWithApp: (@MainActor (URL) -> Void)?
         var onQuickLook: (() -> Void)?
         var onTogglePin: (() -> Void)?
         var onRevealInFinder: (() -> Void)?
+        var onCopyFilesToClipboard: (@MainActor ([FileNode]) -> Void)?
+        var onDuplicateFiles: (@MainActor ([FileNode]) -> Void)?
+        var onToggleFinderTag: (@MainActor (FinderTagColor, [FileNode]) -> Void)?
+        var onClearFinderTags: (@MainActor ([FileNode]) -> Void)?
         var onCopyPOSIXPath: (() -> Void)?
         var onCopyEscapedPath: (() -> Void)?
         var onCopyFileName: (() -> Void)?
@@ -1825,14 +2042,30 @@ struct OutboundDragOverlay: NSViewRepresentable {
                 effectiveBatch = [node]
             }
 
+            let copyClosure: (@MainActor () -> Void)? = if let cb = onCopyFilesToClipboard {
+                { @MainActor in cb(effectiveBatch) }
+            } else {
+                nil
+            }
+            let dupClosure: (@MainActor () -> Void)? = if let cb = onDuplicateFiles {
+                { @MainActor in cb(effectiveBatch) }
+            } else {
+                nil
+            }
+
             return NodeContextMenuBuilder.shared.buildMenuWithClosures(
                 node: node,
                 batch: effectiveBatch,
                 isPinned: isPinned,
                 onOpen: { [weak self] in self?.onDoubleClick?() },
+                onOpenWithApp: onOpenWithApp,
                 onQuickLook: { [weak self] in self?.onQuickLook?() },
                 onTogglePin: { [weak self] in self?.onTogglePin?() },
                 onRevealInFinder: { [weak self] in self?.onRevealInFinder?() },
+                onCopyFilesToClipboard: copyClosure,
+                onDuplicateFiles: dupClosure,
+                onToggleFinderTag: onToggleFinderTag,
+                onClearFinderTags: onClearFinderTags,
                 onCopyPOSIX: { [weak self] in self?.onCopyPOSIXPath?() },
                 onCopyEscaped: { [weak self] in self?.onCopyEscapedPath?() },
                 onCopyName: { [weak self] in self?.onCopyFileName?() },
@@ -1853,9 +2086,15 @@ struct OutboundDragOverlay: NSViewRepresentable {
 
 struct GroupTabDragHoverOverlay: NSViewRepresentable {
     let groupName: String
+    let currentSymbolName: String
     let isActiveGroup: Bool
+    let canMoveLeft: Bool
+    let canMoveRight: Bool
     let onSelect: () -> Void
     let onRenamePrompt: () -> Void
+    let onSelectSymbol: ((String) -> Void)?
+    let onMoveLeft: (() -> Void)?
+    let onMoveRight: (() -> Void)?
     let onDeleteGroup: (() -> Void)?
     let onDragHoverChanged: (Bool) -> Void
     let onEvaluateDrop: ([URL], NSEvent.ModifierFlags, NSDragOperation) -> NSDragOperation
@@ -1867,9 +2106,15 @@ struct GroupTabDragHoverOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: TabHoverDestinationView, context _: Context) {
         nsView.groupName = groupName
+        nsView.currentSymbolName = currentSymbolName
         nsView.isActiveGroup = isActiveGroup
+        nsView.canMoveLeft = canMoveLeft
+        nsView.canMoveRight = canMoveRight
         nsView.onSelect = onSelect
         nsView.onRenamePrompt = onRenamePrompt
+        nsView.onSelectSymbol = onSelectSymbol
+        nsView.onMoveLeft = onMoveLeft
+        nsView.onMoveRight = onMoveRight
         nsView.onDeleteGroup = onDeleteGroup
         nsView.onDragHoverChanged = onDragHoverChanged
         nsView.onEvaluateDrop = onEvaluateDrop
@@ -1878,9 +2123,15 @@ struct GroupTabDragHoverOverlay: NSViewRepresentable {
 
     final class TabHoverDestinationView: NSView {
         var groupName: String = ""
+        var currentSymbolName: String = "folder.fill"
         var isActiveGroup: Bool = false
+        var canMoveLeft: Bool = false
+        var canMoveRight: Bool = false
         var onSelect: (() -> Void)?
         var onRenamePrompt: (() -> Void)?
+        var onSelectSymbol: ((String) -> Void)?
+        var onMoveLeft: (() -> Void)?
+        var onMoveRight: (() -> Void)?
         var onDeleteGroup: (() -> Void)?
         var onDragHoverChanged: ((Bool) -> Void)?
         var onEvaluateDrop: (([URL], NSEvent.ModifierFlags, NSDragOperation) -> NSDragOperation)?
@@ -1992,6 +2243,51 @@ struct GroupTabDragHoverOverlay: NSViewRepresentable {
             renameItem.target = self
             menu.addItem(renameItem)
 
+            if onSelectSymbol != nil {
+                let iconSubmenu = NSMenu(title: L10n.tr("更换分组图标", "Change Group Icon"))
+                for symbol in FolderGroup.curatedSymbolPalette {
+                    let item = NSMenuItem(
+                        title: symbol,
+                        action: #selector(handleSelectSymbol(_:)),
+                        keyEquivalent: ""
+                    )
+                    item.target = self
+                    item.representedObject = symbol
+                    item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)
+                    item.state = (symbol == currentSymbolName) ? .on : .off
+                    iconSubmenu.addItem(item)
+                }
+                let iconRoot = NSMenuItem(
+                    title: L10n.tr("更换分组图标", "Change Group Icon"),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                iconRoot.submenu = iconSubmenu
+                menu.addItem(iconRoot)
+            }
+
+            if canMoveLeft || canMoveRight {
+                menu.addItem(.separator())
+                if canMoveLeft {
+                    let leftItem = NSMenuItem(
+                        title: L10n.tr("向左移动分组", "Move Group Left"),
+                        action: #selector(handleMoveLeft),
+                        keyEquivalent: ""
+                    )
+                    leftItem.target = self
+                    menu.addItem(leftItem)
+                }
+                if canMoveRight {
+                    let rightItem = NSMenuItem(
+                        title: L10n.tr("向右移动分组", "Move Group Right"),
+                        action: #selector(handleMoveRight),
+                        keyEquivalent: ""
+                    )
+                    rightItem.target = self
+                    menu.addItem(rightItem)
+                }
+            }
+
             if onDeleteGroup != nil {
                 menu.addItem(.separator())
                 let deleteItem = NSMenuItem(
@@ -2010,7 +2306,337 @@ struct GroupTabDragHoverOverlay: NSViewRepresentable {
         }
 
         @objc private func handleRename() { onRenamePrompt?() }
+        @objc private func handleSelectSymbol(_ sender: NSMenuItem) {
+            if let sym = sender.representedObject as? String {
+                onSelectSymbol?(sym)
+            }
+        }
+        @objc private func handleMoveLeft() { onMoveLeft?() }
+        @objc private func handleMoveRight() { onMoveRight?() }
         @objc private func handleDelete() { onDeleteGroup?() }
+    }
+}
+
+// MARK: - Phase 4 F-25: Dedicated AppKit File/Folder Drop Zone (Drag-to-Pin & Empty-Group Folder Bind)
+
+struct FileURLDropZoneOverlay: NSViewRepresentable {
+    let requiresDirectoriesOnly: Bool
+    let onHoverChanged: (Bool) -> Void
+    let onDropURLs: ([URL]) -> Bool
+    var onConcludePanelDragHover: (() -> Void)? = nil
+
+    func makeNSView(context _: Context) -> DropZoneNSView {
+        DropZoneNSView()
+    }
+
+    func updateNSView(_ nsView: DropZoneNSView, context _: Context) {
+        nsView.requiresDirectoriesOnly = requiresDirectoriesOnly
+        nsView.onHoverChanged = onHoverChanged
+        nsView.onDropURLs = onDropURLs
+        nsView.onConcludePanelDragHover = onConcludePanelDragHover
+    }
+
+    final class DropZoneNSView: NSView {
+        var requiresDirectoriesOnly: Bool = false
+        var onHoverChanged: ((Bool) -> Void)?
+        var onDropURLs: (([URL]) -> Bool)?
+        var onConcludePanelDragHover: (() -> Void)?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            registerForDraggedTypes([.fileURL])
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            evaluateDrop(sender)
+        }
+
+        override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            evaluateDrop(sender)
+        }
+
+        override func draggingExited(_: (any NSDraggingInfo)?) {
+            onHoverChanged?(false)
+        }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            onHoverChanged?(false)
+            onConcludePanelDragHover?()
+            let negotiated = DragDropCoordinator.negotiateBookmarkOrPinDropOperation(
+                sourceMask: sender.draggingSourceOperationMask
+            )
+            guard negotiated != [] else { return false }
+            let valid = extractEligibleURLs(from: sender.draggingPasteboard)
+            guard !valid.isEmpty else { return false }
+            return onDropURLs?(valid) ?? false
+        }
+
+        override func draggingEnded(_: any NSDraggingInfo) {
+            onHoverChanged?(false)
+        }
+
+        private func evaluateDrop(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            let negotiated = DragDropCoordinator.negotiateBookmarkOrPinDropOperation(
+                sourceMask: sender.draggingSourceOperationMask
+            )
+            guard negotiated != [] else {
+                onHoverChanged?(false)
+                return []
+            }
+            let valid = extractEligibleURLs(from: sender.draggingPasteboard)
+            let ok = !valid.isEmpty
+            onHoverChanged?(ok)
+            return ok ? negotiated : []
+        }
+
+        private func extractEligibleURLs(from pasteboard: NSPasteboard) -> [URL] {
+            let classes: [AnyClass] = [NSURL.self]
+            let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+            let urls = (pasteboard.readObjects(forClasses: classes, options: options) as? [URL]) ?? []
+            guard requiresDirectoriesOnly else { return urls }
+            return urls.filter { url in
+                let standardized = url.standardizedFileURL
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir),
+                      isDir.boolValue
+                else {
+                    return false
+                }
+                let isPkg = FileIndexEngine.isKnownPackageExtension(standardized.pathExtension)
+                    || ((try? standardized.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                return !isPkg
+            }
+        }
+    }
+}
+
+// MARK: - Phase 5 F-30: Zero-Polling Live AppKit Clipboard Scratchpad Menu Button
+
+struct ClipboardScratchpadMenuButton: NSViewRepresentable {
+    let isDisabled: Bool
+    let model: PanelPresentationModel
+
+    func makeNSView(context _: Context) -> ScratchpadPopUpButton {
+        ScratchpadPopUpButton()
+    }
+
+    func updateNSView(_ nsView: ScratchpadPopUpButton, context _: Context) {
+        nsView.model = model
+        nsView.isEnabled = !isDisabled
+        nsView.toolTip = L10n.tr(
+            "剪贴板贴纸槽：将截图/内存图片或文本直接落盘为文件 (⌘V)",
+            "Clipboard Scratchpad: Save clipboard screenshot/image or text directly as a file (⌘V)"
+        )
+        nsView.setAccessibilityLabel(L10n.tr("剪贴板临时贴纸槽菜单", "Clipboard Scratchpad Menu"))
+    }
+
+    final class ScratchpadPopUpButton: NSButton {
+        weak var model: PanelPresentationModel?
+
+        private final class ActionBox: NSObject {
+            let run: @MainActor () -> Void
+            init(_ run: @escaping @MainActor () -> Void) { self.run = run }
+        }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            isBordered = false
+            bezelStyle = .inline
+            image = NSImage(
+                systemSymbolName: "clipboard",
+                accessibilityDescription: L10n.tr("剪贴板贴纸槽", "Clipboard Scratchpad")
+            )
+            imagePosition = .imageOnly
+            contentTintColor = .secondaryLabelColor
+            target = self
+            action = #selector(presentDynamicMenu)
+            setAccessibilityIdentifier("panel.clipboardScratchpadButton")
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+        @objc
+        private func invokeBoxedItem(_ sender: NSMenuItem) {
+            (sender.representedObject as? ActionBox)?.run()
+        }
+
+        private func makeMenuItem(
+            title: String,
+            state: NSControl.StateValue = .off,
+            enabled: Bool = true,
+            action: (@MainActor () -> Void)? = nil
+        ) -> NSMenuItem {
+            let item = NSMenuItem(
+                title: title,
+                action: (enabled && action != nil) ? #selector(invokeBoxedItem(_:)) : nil,
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.state = state
+            item.isEnabled = enabled && (action != nil)
+            if let action {
+                item.representedObject = ActionBox(action)
+            }
+            return item
+        }
+
+        @objc
+        func presentDynamicMenu() {
+            guard let model else { return }
+            let menu = buildScratchpadMenu(for: model)
+            menu.popUp(positioning: nil, at: CGPoint(x: 0, y: bounds.height + 2), in: self)
+        }
+
+        func buildScratchpadMenu(for model: PanelPresentationModel) -> NSMenu {
+            let menu = NSMenu(title: L10n.tr("剪贴板贴纸槽", "Clipboard Scratchpad"))
+            let inspection = model.onInspectClipboardScratchpad?() ?? .empty
+
+            switch inspection {
+            case .copiedFiles(let urls):
+                menu.addItem(
+                    makeMenuItem(
+                        title: L10n.tr(
+                            "粘贴剪贴板中的 \(urls.count) 个文件 (⌘V)",
+                            "Paste \(urls.count) Copied File(s) (⌘V)"
+                        )
+                    ) {
+                        model.onPasteFilesFromClipboard?(false)
+                    }
+                )
+                menu.addItem(
+                    makeMenuItem(
+                        title: L10n.tr(
+                            "移动剪贴板中的 \(urls.count) 个文件至此 (⌥⌘V)",
+                            "Move \(urls.count) Copied File(s) Here (⌥⌘V)"
+                        )
+                    ) {
+                        model.onPasteFilesFromClipboard?(true)
+                    }
+                )
+
+            case .inMemoryImage(let width, let height):
+                let header = NSMenuItem(
+                    title: L10n.tr(
+                        "检测到剪贴板截图/位图 (\(width)×\(height))",
+                        "Clipboard Image Detected (\(width)×\(height))"
+                    ),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                header.isEnabled = false
+                menu.addItem(header)
+
+                for fmt in ScratchpadImageFormat.allCases {
+                    let isDefault = (model.scratchpadDefaultImageFormat == fmt)
+                    let suffix = isDefault ? " (⌘V)" : ""
+                    menu.addItem(
+                        makeMenuItem(
+                            title: L10n.tr(
+                                "落盘保存为 .\(fmt.fileExtension) — \(fmt.displayName)\(suffix)",
+                                "Save Here as .\(fmt.fileExtension) — \(fmt.displayName)\(suffix)"
+                            )
+                        ) {
+                            model.onMaterializeClipboardImage?(fmt)
+                        }
+                    )
+                }
+
+                if let companionChars = model.onInspectClipboardCompanionTextCount?(), companionChars > 0 {
+                    menu.addItem(.separator())
+                    let companionHeader = NSMenuItem(
+                        title: L10n.tr(
+                            "同时检测到伴随文本 (\(companionChars) 字符)",
+                            "Companion Text Also Detected (\(companionChars) chars)"
+                        ),
+                        action: nil,
+                        keyEquivalent: ""
+                    )
+                    companionHeader.isEnabled = false
+                    menu.addItem(companionHeader)
+
+                    for txtFmt in ScratchpadTextFormat.allCases {
+                        menu.addItem(
+                            makeMenuItem(
+                                title: L10n.tr(
+                                    "落盘保存为 \(txtFmt.displayName)",
+                                    "Save Here as \(txtFmt.displayName)"
+                                )
+                            ) {
+                                model.onMaterializeClipboardText?(txtFmt)
+                            }
+                        )
+                    }
+                }
+
+            case .inMemoryText(let charCount):
+                let header = NSMenuItem(
+                    title: L10n.tr(
+                        "检测到剪贴板文本 (\(charCount) 字符)",
+                        "Clipboard Text Detected (\(charCount) chars)"
+                    ),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                header.isEnabled = false
+                menu.addItem(header)
+
+                for txtFmt in ScratchpadTextFormat.allCases {
+                    menu.addItem(
+                        makeMenuItem(
+                            title: L10n.tr(
+                                "落盘保存为 \(txtFmt.displayName)",
+                                "Save Here as \(txtFmt.displayName)"
+                            )
+                        ) {
+                            model.onMaterializeClipboardText?(txtFmt)
+                        }
+                    )
+                }
+
+            case .empty:
+                let emptyItem = NSMenuItem(
+                    title: L10n.tr(
+                        "剪贴板暂无可落盘的文件、截图或文本",
+                        "Clipboard has no files, screenshot, or text"
+                    ),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                emptyItem.isEnabled = false
+                menu.addItem(emptyItem)
+            }
+
+            menu.addItem(.separator())
+            let formatSubmenu = NSMenu(title: L10n.tr("⌘V 截图默认落盘格式", "Default ⌘V Screenshot Format"))
+            for fmt in ScratchpadImageFormat.allCases {
+                formatSubmenu.addItem(
+                    makeMenuItem(
+                        title: fmt.displayName,
+                        state: model.scratchpadDefaultImageFormat == fmt ? .on : .off
+                    ) {
+                        model.onSetScratchpadDefaultImageFormat?(fmt)
+                    }
+                )
+            }
+            let formatRoot = NSMenuItem(
+                title: L10n.tr("⌘V 截图默认落盘格式", "Default ⌘V Screenshot Format"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            formatRoot.submenu = formatSubmenu
+            menu.addItem(formatRoot)
+            return menu
+        }
     }
 }
 
@@ -2027,6 +2653,8 @@ struct SlicePanelRootView: View {
     @State private var renamingGroupID: UUID?
     @State private var renameGroupDraft = ""
     @State private var hoveredDragGroupID: UUID?
+    @State private var isPinDropZoneHovered = false
+    @State private var isEmptyFolderBindDropHovered = false
 
     var body: some View {
         let _ = model.languageRevision
@@ -2061,11 +2689,18 @@ struct SlicePanelRootView: View {
 
             searchAndToolbarSection
 
-            if let group = model.activeGroup, !group.pinnedItems.isEmpty {
+            if let group = model.activeGroup,
+               (!group.pinnedItems.isEmpty
+                   || (model.activeSource != nil
+                       && (model.isInboundDragHovering
+                           || model.isAnyFileDragOverPanel
+                           || model.isOutboundDragActive
+                           || isPinDropZoneHovered)))
+            {
                 pinnedItemsStrip(group: group)
             }
 
-            if !model.breadcrumbSegments.isEmpty {
+            if !model.breadcrumbSegments.isEmpty && !model.isRecentsModeActive {
                 subfolderBreadcrumbBar
             }
 
@@ -2074,6 +2709,12 @@ struct SlicePanelRootView: View {
 
             mainContentArea
 
+            if model.activeSource != nil {
+                Divider()
+                    .opacity(0.45)
+                workspaceStatusFooter
+            }
+
             if model.showDiagnosticsDrawer {
                 Divider()
                     .opacity(0.45)
@@ -2081,7 +2722,12 @@ struct SlicePanelRootView: View {
             }
         }
         .overlay {
-            if model.isInboundDragHovering && model.hoveredDropFolderNodeID == nil {
+            if model.isInboundDragHovering
+                && model.hoveredDropFolderNodeID == nil
+                && !isPinDropZoneHovered
+                && !isEmptyFolderBindDropHovered
+                && hoveredDragGroupID == nil
+            {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
                     .background(Color.accentColor.opacity(0.07))
@@ -2361,7 +3007,12 @@ struct SlicePanelRootView: View {
                 .controlSize(.mini)
                 .buttonStyle(.borderedProminent)
             } else {
-                Text(L10n.tr("边缘悬停未授权 · 当前可用 ⌥Space 呼出", "Edge wake off · Use ⌥Space hotkey"))
+                Text(
+                    L10n.tr(
+                        "边缘悬停未授权 · 当前可用 \(model.formattedMainHotKeyText) 呼出",
+                        "Edge wake off · Use \(model.formattedMainHotKeyText) hotkey"
+                    )
+                )
                     .font(.system(size: 11))
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -2457,7 +3108,7 @@ struct SlicePanelRootView: View {
     private var groupTabsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
-                ForEach(model.groups) { group in
+                ForEach(Array(model.groups.enumerated()), id: \.element.id) { gIndex, group in
                     let isActive = (model.activeGroup?.id == group.id)
                     let isDragHovered = (hoveredDragGroupID == group.id)
                     HStack(spacing: 4) {
@@ -2491,7 +3142,10 @@ struct SlicePanelRootView: View {
                     .overlay {
                         GroupTabDragHoverOverlay(
                             groupName: group.name,
+                            currentSymbolName: group.symbolName,
                             isActiveGroup: isActive,
+                            canMoveLeft: gIndex > 0,
+                            canMoveRight: gIndex < model.groups.count - 1,
                             onSelect: {
                                 model.onSelectGroup?(group.id)
                             },
@@ -2501,6 +3155,15 @@ struct SlicePanelRootView: View {
                                 renamingGroupID = group.id
                                 model.onPromoteToKeyFocusRequested?()
                             },
+                            onSelectSymbol: { newSymbol in
+                                model.onSetGroupSymbol?(group.id, newSymbol)
+                            },
+                            onMoveLeft: gIndex > 0 ? {
+                                model.onMoveGroupOrder?(group.id, -1)
+                            } : nil,
+                            onMoveRight: gIndex < model.groups.count - 1 ? {
+                                model.onMoveGroupOrder?(group.id, 1)
+                            } : nil,
                             onDeleteGroup: model.groups.count > 1 ? {
                                 model.onDeleteGroup?(group.id)
                             } : nil,
@@ -2690,6 +3353,33 @@ struct SlicePanelRootView: View {
                     .accessibilityValue(model.searchScope.displayName)
                 }
 
+                // Phase 4 F-27: 跨绑定目录一键「最近修改 (Recents)」智能聚合视图切换
+                if (model.activeGroup?.sources.count ?? 0) > 0 {
+                    Button {
+                        model.onToggleRecentsMode?()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(L10n.tr("最近", "Recents"))
+                                .font(.system(size: 10, weight: model.isRecentsModeActive ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(model.isRecentsModeActive ? .white : .primary)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 3)
+                        .background(
+                            model.isRecentsModeActive ? Color.accentColor : Color.secondary.opacity(0.13),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("最近修改：聚合当前分组全部已绑定目录中最近修改的文件", "Recents: Aggregate recently modified files across all folders in this group"))
+                    .accessibilityLabel(L10n.tr("最近修改文件聚合视图", "Recently Modified Files View"))
+                    .accessibilityAddTraits(model.isRecentsModeActive ? [.isSelected] : [])
+                    .accessibilityIdentifier("panel.recentsToggle")
+                }
+
                 Button {
                     model.isAdvancedFilterBarExpanded.toggle()
                 } label: {
@@ -2782,14 +3472,43 @@ struct SlicePanelRootView: View {
                             }
                         }
                     }
+                    if let activeSource = model.activeSource, !model.isRecentsModeActive {
+                        Divider()
+                        if activeSource.hasCustomLayoutOverride {
+                            Button {
+                                model.onResetSourceLayoutOverride?(activeSource.id)
+                            } label: {
+                                Text(
+                                    L10n.tr(
+                                        "↺ 重置「\(activeSource.displayName)」独立视图与排序",
+                                        "↺ Reset Custom View & Sort for “\(activeSource.displayName)”"
+                                    )
+                                )
+                            }
+                        } else {
+                            Text(
+                                L10n.tr(
+                                    "当前目录将自动独立记忆视图与排序",
+                                    "View & Sort changes memorize per folder"
+                                )
+                            )
+                        }
+                    }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down.circle")
+                    Image(systemName: model.activeSourceHasCustomLayoutOverride ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down.circle")
                         .font(.system(size: 13))
+                        .foregroundStyle(model.activeSourceHasCustomLayoutOverride ? Color.accentColor : .primary)
                 }
                 .menuStyle(.borderlessButton)
                 .frame(width: 22)
-                .help(L10n.tr("排序、过滤与视图密度", "Sort, Filter & View Density"))
+                .help(L10n.tr("排序、过滤与按目录独立视图记忆", "Sort, Filter & Per-Folder View Memory"))
                 .accessibilityLabel(L10n.tr("排序与视图密度菜单", "Sort & View Density Menu"))
+
+                ClipboardScratchpadMenuButton(
+                    isDisabled: model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive,
+                    model: model
+                )
+                .frame(width: 18, height: 18)
 
                 Button {
                     model.onCreateNewFolder?()
@@ -2800,7 +3519,7 @@ struct SlicePanelRootView: View {
                 .buttonStyle(.plain)
                 .help(L10n.tr("在当前目录新建文件夹 (⇧⌘N)", "New Folder in Current Directory (⇧⌘N)"))
                 .accessibilityLabel(L10n.tr("新建文件夹", "New Folder"))
-                .disabled(model.activeBrowseDirectoryURL == nil)
+                .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
 
                 Button {
                     model.onAddFolderSource?()
@@ -2834,6 +3553,11 @@ struct SlicePanelRootView: View {
                                         .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                                         .foregroundStyle(isSelected ? .white : .primary)
                                         .lineLimit(1)
+                                    if source.hasCustomLayoutOverride {
+                                        Image(systemName: "slider.horizontal.2.square")
+                                            .font(.system(size: 8.5))
+                                            .foregroundStyle(isSelected ? .white.opacity(0.88) : Color.accentColor)
+                                    }
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
@@ -2849,6 +3573,11 @@ struct SlicePanelRootView: View {
                                 if let url = model.resolvedSourceURLs[source.id] {
                                     Button(L10n.tr("在 Finder 中显示", "Show in Finder")) {
                                         NSWorkspace.shared.activateFileViewerSelecting([url])
+                                    }
+                                }
+                                if source.hasCustomLayoutOverride {
+                                    Button(L10n.tr("重置此目录独立视图与排序", "Reset Custom View & Sort")) {
+                                        model.onResetSourceLayoutOverride?(source.id)
                                     }
                                 }
                                 Button(L10n.tr("重新定位目录…", "Relocate Folder…")) {
@@ -3010,7 +3739,8 @@ struct SlicePanelRootView: View {
     // MARK: - 5. Pinned Items Strip (Phase 1 F-07)
 
     private func pinnedItemsStrip(group: FolderGroup) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let sortedPins = group.pinnedItems.sorted(by: { $0.sortOrder < $1.sortOrder })
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 9))
@@ -3024,8 +3754,50 @@ struct SlicePanelRootView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(group.pinnedItems.sorted(by: { $0.sortOrder < $1.sortOrder })) { item in
-                        pinnedItemChip(item)
+                    ForEach(Array(sortedPins.enumerated()), id: \.element.id) { idx, item in
+                        pinnedItemChip(
+                            item,
+                            canMoveLeft: idx > 0,
+                            canMoveRight: idx < sortedPins.count - 1
+                        )
+                    }
+
+                    // Phase 4 F-25: 拖入置顶接收槽（支持从面板内部或外部 Finder 直接拖放任意文件/目录完成置顶）
+                    HStack(spacing: 4) {
+                        Image(systemName: isPinDropZoneHovered ? "pin.fill" : "plus.circle.dashed")
+                            .font(.system(size: 10))
+                        Text(L10n.tr("拖入置顶", "Drop to Pin"))
+                            .font(.system(size: 10, weight: isPinDropZoneHovered ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isPinDropZoneHovered ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isPinDropZoneHovered ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isPinDropZoneHovered ? Color.accentColor : Color.secondary.opacity(0.28),
+                                style: StrokeStyle(lineWidth: 1, dash: [3, 2])
+                            )
+                    )
+                    .overlay {
+                        FileURLDropZoneOverlay(
+                            requiresDirectoriesOnly: false,
+                            onHoverChanged: { hovering in
+                                isPinDropZoneHovered = hovering
+                            },
+                            onDropURLs: { urls in
+                                model.onDropURLsToPinStrip?(urls) ?? false
+                            },
+                            onConcludePanelDragHover: {
+                                model.isInboundDragHovering = false
+                                model.isAnyFileDragOverPanel = false
+                            }
+                        )
                     }
                 }
                 .padding(.horizontal, 12)
@@ -3035,7 +3807,11 @@ struct SlicePanelRootView: View {
     }
 
     @ViewBuilder
-    private func pinnedItemChip(_ item: PinnedItem) -> some View {
+    private func pinnedItemChip(
+        _ item: PinnedItem,
+        canMoveLeft: Bool = false,
+        canMoveRight: Bool = false
+    ) -> some View {
         let resolvedNode = model.resolvedPinnedNodes[item.id]
         let isMissing = (resolvedNode == nil) || (model.brokenPinnedReasons[item.id] != nil)
         let label = item.customLabel
@@ -3099,6 +3875,9 @@ struct SlicePanelRootView: View {
                     onHoverChanged: { hovering in
                         onRowHoverChanged(node, hovering)
                     },
+                    onOpenWithApp: { appURL in
+                        model.onOpenNodeWithApplication?(node, appURL)
+                    },
                     onQuickLook: {
                         model.onToggleQuickLook?(node)
                     },
@@ -3107,6 +3886,18 @@ struct SlicePanelRootView: View {
                     },
                     onRevealInFinder: {
                         model.onRevealInFinder?(node)
+                    },
+                    onCopyFilesToClipboard: { batch in
+                        model.onCopyNodesToClipboard?(batch)
+                    },
+                    onDuplicateFiles: { batch in
+                        model.onDuplicateNodes?(batch)
+                    },
+                    onToggleFinderTag: { color, batch in
+                        model.onToggleFinderTagOnNodes?(color, batch)
+                    },
+                    onClearFinderTags: { batch in
+                        model.onClearFinderTagsOnNodes?(batch)
                     },
                     onCopyPOSIXPath: {
                         model.onCopyPath?(node)
@@ -3158,6 +3949,19 @@ struct SlicePanelRootView: View {
                 }
                 Button(L10n.tr("在 Finder 中显示", "Show in Finder")) {
                     model.onRevealInFinder?(node)
+                }
+            }
+            if canMoveLeft || canMoveRight {
+                Divider()
+                if canMoveLeft {
+                    Button(L10n.tr("向左移动置顶项", "Move Pinned Item Left")) {
+                        model.onMovePinnedItemOrder?(item.id, -1)
+                    }
+                }
+                if canMoveRight {
+                    Button(L10n.tr("向右移动置顶项", "Move Pinned Item Right")) {
+                        model.onMovePinnedItemOrder?(item.id, 1)
+                    }
                 }
             }
             Divider()
@@ -3278,10 +4082,48 @@ struct SlicePanelRootView: View {
 
     @ViewBuilder
     private var directoryBackgroundContextMenuItems: some View {
+        let _ = model.clipboardInspectionRevision
         Button(L10n.tr("新建文件夹 (⇧⌘N)", "New Folder (⇧⌘N)")) {
             model.onCreateNewFolder?()
         }
-        .disabled(model.activeBrowseDirectoryURL == nil)
+        .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+
+        if model.onCanPasteFilesFromClipboard?() == true {
+            Button(L10n.tr("粘贴所拷贝项目 (⌘V)", "Paste Copied Items (⌘V)")) {
+                model.onPasteFilesFromClipboard?(false)
+            }
+            .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+
+            Button(L10n.tr("移动所拷贝项目至此 (⌥⌘V)", "Move Copied Items Here (⌥⌘V)")) {
+                model.onPasteFilesFromClipboard?(true)
+            }
+            .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+        } else if let inspection = model.onInspectClipboardScratchpad?() {
+            switch inspection {
+            case .inMemoryImage(let w, let h):
+                Button(L10n.tr("剪贴板截图落盘为 PNG (\(w)×\(h), ⌘V)", "Save Clipboard Image as PNG (\(w)×\(h), ⌘V)")) {
+                    model.onMaterializeClipboardImage?(.png)
+                }
+                .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+                Button(L10n.tr("剪贴板截图落盘为 WebP (离线轻量)", "Save Clipboard Image as WebP")) {
+                    model.onMaterializeClipboardImage?(.webp)
+                }
+                .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+                if let companionChars = model.onInspectClipboardCompanionTextCount?(), companionChars > 0 {
+                    Button(L10n.tr("将剪贴板文本保存为 Markdown (.md)", "Save Clipboard Text as Markdown (.md)")) {
+                        model.onMaterializeClipboardText?(.markdown)
+                    }
+                    .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+                }
+            case .inMemoryText:
+                Button(L10n.tr("将剪贴板文本保存为 Markdown (.md)", "Save Clipboard Text as Markdown (.md)")) {
+                    model.onMaterializeClipboardText?(.markdown)
+                }
+                .disabled(model.activeBrowseDirectoryURL == nil || model.isRecentsModeActive)
+            case .copiedFiles, .empty:
+                EmptyView()
+            }
+        }
 
         if let dirURL = model.activeBrowseDirectoryURL {
             Button(L10n.tr("在 Finder 中显示当前目录", "Show Current Folder in Finder")) {
@@ -3524,6 +4366,9 @@ struct SlicePanelRootView: View {
             onHoverChanged: { hovering in
                 onRowHoverChanged(node, hovering)
             },
+            onOpenWithApp: { appURL in
+                model.onOpenNodeWithApplication?(node, appURL)
+            },
             onQuickLook: {
                 model.selectSingle(node.id)
                 model.onToggleQuickLook?(node)
@@ -3533,6 +4378,18 @@ struct SlicePanelRootView: View {
             },
             onRevealInFinder: {
                 model.onRevealInFinder?(node)
+            },
+            onCopyFilesToClipboard: { batch in
+                model.onCopyNodesToClipboard?(batch)
+            },
+            onDuplicateFiles: { batch in
+                model.onDuplicateNodes?(batch)
+            },
+            onToggleFinderTag: { color, batch in
+                model.onToggleFinderTagOnNodes?(color, batch)
+            },
+            onClearFinderTags: { batch in
+                model.onClearFinderTagsOnNodes?(batch)
             },
             onCopyPOSIXPath: {
                 model.onCopyPath?(node)
@@ -3549,7 +4406,7 @@ struct SlicePanelRootView: View {
             onBeginRename: {
                 model.onBeginInlineRename?(node)
             },
-            onCreateNewFolder: {
+            onCreateNewFolder: model.isRecentsModeActive ? nil : { @MainActor in
                 model.onCreateNewFolder?()
             },
             onMoveToTrash: {
@@ -3631,24 +4488,79 @@ struct SlicePanelRootView: View {
     }
 
     private var emptyBookmarksOnboardingView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "folder.badge.plus")
-                .font(.system(size: 32))
-                .foregroundStyle(Color.accentColor)
-            Text(L10n.tr("向此分组添加常用文件夹", "Add Favorite Folders to This Group"))
-                .font(.system(size: 13, weight: .semibold))
-            Text(
-                L10n.tr(
-                    "添加桌面、下载或项目素材目录，支持边缘悬停、拼音检索、悬停/空格快速预览、离线创作者工具及跨应用双向拖拽。",
-                    "Add Desktop, Downloads, or project asset folders for edge wake, Pinyin search, Space preview, offline Creator Tools, and two-way drag & drop."
+        VStack(spacing: 11) {
+            VStack(spacing: 7) {
+                Image(systemName: isEmptyFolderBindDropHovered ? "arrow.down.doc.fill" : "folder.badge.plus")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Color.accentColor)
+                Text(
+                    isEmptyFolderBindDropHovered
+                        ? L10n.tr("松手即可将文件夹挂载到当前分组", "Release to Bind Folder(s) to This Group")
+                        : L10n.tr("向此分组添加常用文件夹", "Add Favorite Folders to This Group")
                 )
-            )
+                .font(.system(size: 13, weight: .semibold))
+                Text(
+                    L10n.tr(
+                        "直接从 Finder 将文件夹拖入此处快速挂载，或点击下方常用目录预设一键授权。",
+                        "Drag folder(s) from Finder here to bind instantly, or click a preset below to authorize."
+                    )
+                )
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 16)
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isEmptyFolderBindDropHovered ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isEmptyFolderBindDropHovered ? Color.accentColor : Color.secondary.opacity(0.28),
+                        style: StrokeStyle(lineWidth: isEmptyFolderBindDropHovered ? 2 : 1.2, dash: [5, 3])
+                    )
+            )
+            .overlay {
+                FileURLDropZoneOverlay(
+                    requiresDirectoriesOnly: true,
+                    onHoverChanged: { hovering in
+                        isEmptyFolderBindDropHovered = hovering
+                    },
+                    onDropURLs: { urls in
+                        model.onDropFoldersToBindGroup?(urls) ?? false
+                    },
+                    onConcludePanelDragHover: {
+                        model.isInboundDragHovering = false
+                        model.isAnyFileDragOverPanel = false
+                    }
+                )
+            }
+            .padding(.horizontal, 18)
 
-            Button(L10n.tr("选择文件夹 (NSOpenPanel)…", "Choose Folder (NSOpenPanel)…")) {
+            HStack(spacing: 6) {
+                ForEach(StandardFolderPreset.allCases, id: \.self) { preset in
+                    Button {
+                        model.onAddFolderPreset?(preset)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: preset.symbolName)
+                                .font(.system(size: 10))
+                            Text(preset.displayName)
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(L10n.tr("快速添加", "Quick Add")): \(preset.displayName)")
+                }
+            }
+
+            Button(L10n.tr("浏览其他文件夹 (NSOpenPanel)…", "Browse Folder (NSOpenPanel)…")) {
                 model.onAddFolderSource?()
             }
             .buttonStyle(.borderedProminent)
@@ -3656,6 +4568,118 @@ struct SlicePanelRootView: View {
             .accessibilityIdentifier("panel.emptyChooseFolderButton")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - 8. Phase 4 F-27 Workspace Status & Multi-Select Batch Action Footer
+
+    private var workspaceStatusFooter: some View {
+        let selectedNodes = model.selectedDisplayedNodes
+        let selectedCount = selectedNodes.count
+        let batchCreatorActions = PanelPresentationModel.supportedCreatorToolActions(for: selectedNodes)
+
+        return HStack(spacing: 6) {
+            if selectedCount > 1 {
+                let totalBytesText = ByteCountFormatter.string(
+                    fromByteCount: model.selectedTotalFileBytes,
+                    countStyle: .file
+                )
+                Text(
+                    L10n.tr(
+                        "已选 \(selectedCount) 项 (\(totalBytesText))",
+                        "\(selectedCount) selected (\(totalBytesText))"
+                    )
+                )
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button(L10n.tr("拷贝", "Copy")) {
+                    model.onCopyNodesToClipboard?(selectedNodes)
+                }
+                .controlSize(.mini)
+
+                Button(L10n.tr("置顶", "Pin")) {
+                    model.onBatchPinNodes?(selectedNodes)
+                }
+                .controlSize(.mini)
+
+                Menu(L10n.tr("标签", "Tag")) {
+                    ForEach(FinderTagColor.displayOrdered, id: \.self) { tagColor in
+                        Button(tagColor.displayName) {
+                            model.onToggleFinderTagOnNodes?(tagColor, selectedNodes)
+                        }
+                    }
+                    Divider()
+                    Button(L10n.tr("清除颜色标签", "Clear Color Tags")) {
+                        model.onClearFinderTagsOnNodes?(selectedNodes)
+                    }
+                }
+                .controlSize(.mini)
+                .fixedSize()
+
+                if !batchCreatorActions.isEmpty {
+                    Menu(L10n.tr("转换", "Convert")) {
+                        ForEach(batchCreatorActions, id: \.self) { action in
+                            Button(action.displayTitle) {
+                                model.onInvokeCreatorToolAction?(action, selectedNodes)
+                            }
+                        }
+                    }
+                    .controlSize(.mini)
+                    .fixedSize()
+                }
+
+                Button(L10n.tr("废纸篓", "Trash")) {
+                    model.onMoveNodesToTrash?(selectedNodes)
+                }
+                .controlSize(.mini)
+
+                Button {
+                    model.clearSelection()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("取消多选", "Clear Selection"))
+            } else {
+                let count = model.displayedNodes.count
+                if model.isRecentsModeActive {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.accentColor)
+                    Text(L10n.tr("最近修改聚合 · \(count) 项", "Recents · \(count) items"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(L10n.tr("共 \(count) 项", "\(count) items"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if let single = selectedNodes.first, !(single.isDirectory && !single.isPackage) {
+                    Text("· \(ByteCountFormatter.string(fromByteCount: single.fileSize, countStyle: .file))")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(L10n.tr("Space 预览 · ⌘C 拷贝 · ⌘V 粘贴", "Space Preview · ⌘C Copy · ⌘V Paste"))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .background(.black.opacity(0.035))
     }
 
     private func badgeTag(_ title: String, color: Color) -> some View {
@@ -3702,11 +4726,19 @@ struct SlicePanelRootView: View {
 
     private func formatSubtitle(for node: FileNode) -> String {
         let sizeText = shortSizeLabel(for: node)
+        let isCrossSourceView = model.isRecentsModeActive
+            || (!model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && model.searchScope == .currentGroupAllSources)
+        let folderPrefix: String = if isCrossSourceView {
+            "\(node.url.deletingLastPathComponent().lastPathComponent) · "
+        } else {
+            ""
+        }
         if node.modifiedAt > .distantPast {
             let dateStr = Self.shortDateFormatter.string(from: node.modifiedAt)
-            return "\(sizeText) · \(dateStr)"
+            return "\(folderPrefix)\(sizeText) · \(dateStr)"
         }
-        return sizeText
+        return "\(folderPrefix)\(sizeText)"
     }
 
     private static let shortDateFormatter: DateFormatter = {

@@ -3,9 +3,10 @@ import FileIndexEngine
 import Foundation
 import ImageIO
 import PreviewEngine
+import StorageSettingsKit
 import Testing
 
-@Suite("PreviewEngine Routing & iCloud Dataless Safety Tests")
+@Suite("PreviewEngine Routing & iCloud Dataless Safety Tests", .serialized)
 struct PreviewEngineTests {
     private func makeNode(
         name: String,
@@ -138,25 +139,33 @@ struct PreviewEngineTests {
 
     @Test("TC-PREV-06: Hover preview debounce ignores 20 rapid file sweeps, opens non-activating panel after dwell, and Space mode upgrades cleanly")
     @MainActor
-    func hoverPreviewDebounceAndNonActivatingHostLifecycle() async {
+    func hoverPreviewDebounceAndNonActivatingHostLifecycle() async throws {
+        @MainActor final class MousePointBox {
+            var point = CGPoint(x: 1050, y: 420)
+        }
+        let mouseBox = MousePointBox() // Inside mainRect, outside preview card
         let host = PreviewHostPanelController()
+        host.mouseLocationProvider = { mouseBox.point }
         let engine = PreviewEngine()
         let mainRect = CGRect(x: 900, y: 200, width: 400, height: 560)
 
-        // Rapidly sweep across 20 files without dwelling -> 0 preview flashes
+        // Rapidly sweep across 20 files without dwelling -> 0 preview flashes even after dwell window elapses post-cancel
         for idx in 0 ..< 20 {
             let node = makeNode(name: "rapid_\(idx).md", uti: "net.daringfireball.markdown")
             host.scheduleHoverPreview(
                 for: node,
                 relativeTo: mainRect,
-                delayMilliseconds: 120,
+                delayMilliseconds: 90,
                 previewEngine: engine
             )
+            #expect(host.isVisible == false)
         }
         host.cancelHoverPreview(closeIfHoverMode: true)
+        try? await Task.sleep(for: .milliseconds(120))
         #expect(host.isVisible == false)
 
         // Dwell on a folder node beyond threshold -> non-activating hover card appears
+        // Use bounded condition polling so cold-boot QLPreviewView/NSPanel creation or high @MainActor CI load never flakes
         let folderNode = makeNode(name: "DesignDocs", isDirectory: true)
         host.scheduleHoverPreview(
             for: folderNode,
@@ -164,17 +173,92 @@ struct PreviewEngineTests {
             delayMilliseconds: 90,
             previewEngine: engine
         )
-        try? await Task.sleep(for: .milliseconds(150))
+        #expect(host.isVisible == false)
+        for _ in 0 ..< 150 where !host.isVisible {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         #expect(host.isVisible == true)
         #expect(host.activeTriggerMode == .hoverDebounced)
         #expect(host.activeRendererKind == .folderSummary)
+        #expect(host.isPointerInsidePreview == false)
 
-        // Upgrade to Spacebar pinned mode on an iCloud dataless node -> safe notice card without cloud download
+        // Dismiss open .hoverDebounced card deterministically when pointer is outside preview panel,
+        // and verify pointer-inside-preview guard preserves hover card when cursor enters preview panel!
+        host.cancelHoverPreview(closeIfHoverMode: true)
+        #expect(host.isVisible == false)
+
+        // Re-open with simulated cursor inside computed preview card frame -> cancelHoverPreview keeps card open
+        mouseBox.point = CGPoint(x: 700, y: 450)
+        host.showNodePreview(for: folderNode, mode: .hoverDebounced, relativeTo: mainRect, previewEngine: engine)
+        if let livePreviewFrame = host.panelFrame {
+            mouseBox.point = CGPoint(x: livePreviewFrame.midX, y: livePreviewFrame.midY)
+            host.showNodePreview(for: folderNode, mode: .hoverDebounced, relativeTo: mainRect, previewEngine: engine)
+        }
+        #expect(host.isPointerInsidePreview == true)
+        host.cancelHoverPreview(closeIfHoverMode: true)
+        #expect(host.isVisible == true)
+
+        // Move cursor back out of preview card and close, then arm an in-flight hover debounce right before Spacebar upgrade
+        mouseBox.point = CGPoint(x: 1050, y: 420)
+        host.closePreview()
+        host.scheduleHoverPreview(
+            for: folderNode,
+            relativeTo: mainRect,
+            delayMilliseconds: 80,
+            previewEngine: engine
+        )
+
+        // Upgrade to Spacebar pinned mode on an iCloud dataless node -> cancels in-flight hover task & shows safe notice card
         let dataless = makeNode(name: "cloud_4k.mov", isICloudDataless: true, uti: "com.apple.quicktime-movie")
         host.showNodePreview(for: dataless, mode: .spaceBarPinned, relativeTo: mainRect, previewEngine: engine)
         #expect(host.isVisible == true)
         #expect(host.activeTriggerMode == .spaceBarPinned)
         #expect(host.activeRendererKind == .iCloudPlaceholderNotice)
+
+        // Boundary guard: sub-minimum delay (0ms clamped to 80ms) MUST NOT downgrade .spaceBarPinned even after >80ms elapses WITHOUT cancelHoverPreview!
+        host.scheduleHoverPreview(
+            for: folderNode,
+            relativeTo: mainRect,
+            delayMilliseconds: 0,
+            previewEngine: engine
+        )
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(host.isVisible == true)
+        #expect(host.activeTriggerMode == .spaceBarPinned)
+        #expect(host.activeNode?.id == dataless.id)
+        host.cancelHoverPreview(closeIfHoverMode: true)
+        #expect(host.isVisible == true)
+        #expect(host.activeTriggerMode == .spaceBarPinned)
+        #expect(host.activeNode?.id == dataless.id)
+
+        // Verify Task.detached inside .packageBundleInspector preserves L10n.withIsolatedLanguageScope (.en) instead of reverting to global zh-Hans
+        let pkgSandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePreviewDetachedL10n_\(UUID().uuidString)", isDirectory: true)
+        let fcpURL = pkgSandbox.appendingPathComponent("DetachedScope.fcpbundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: fcpURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pkgSandbox) }
+
+        let fcpNode = FileNode(
+            id: fcpURL.path,
+            url: fcpURL,
+            name: "DetachedScope.fcpbundle",
+            isDirectory: true,
+            isPackage: true,
+            isSymlinkOrAlias: false,
+            isBrokenLink: false,
+            isICloudDataless: false,
+            contentTypeIdentifier: "com.apple.package",
+            fileSize: 0,
+            modifiedAt: Date(),
+            createdAt: Date()
+        )
+        await L10n.withIsolatedLanguageScope(initial: .en) {
+            host.showNodePreview(for: fcpNode, mode: .spaceBarPinned, relativeTo: mainRect, previewEngine: engine)
+            for _ in 0 ..< 150 where host.lastLoadedPackageSummary == nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(host.lastLoadedPackageSummary?.packageKindLabel == "Final Cut Pro Library Bundle")
+        }
 
         host.closePreview()
         #expect(host.isVisible == false)

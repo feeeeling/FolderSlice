@@ -628,6 +628,66 @@ public actor FileIndexEngine: FileIndexing {
         return scoredResults.map(\.0)
     }
 
+    /// Phase 4 F-27：跨当前分组全部已绑定目录智能聚合「最近修改文件 (Recents)」（默认过滤纯文件夹容器，使最新产出文件/包直接置顶，按修改时间倒序排列并截断至 `limit`）。
+    public func queryRecentFilesAcrossSources(
+        _ rootURLs: [URL],
+        filter: FileQueryFilter,
+        maxDepth: Int = 2,
+        limit: Int = 100,
+        generation: UInt64
+    ) async throws -> [FileNode] {
+        if generation < latestGlobalQueryGeneration {
+            throw FileIndexError.cancelledByNewerGeneration
+        }
+        latestGlobalQueryGeneration = generation
+        guard limit > 0, !rootURLs.isEmpty else { return [] }
+
+        let excludedSet = Set(filter.excludedPatterns.map { $0.lowercased() })
+        let trimmedQuery = filter.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let compactQuery = trimmedQuery.replacingOccurrences(of: " ", with: "")
+        let includePlainFolders = filter.contentCategories.contains(.folder)
+
+        var seenIDs = Set<String>()
+        var scoredResults: [(FileNode, Int)] = []
+
+        for rawRoot in rootURLs {
+            try Task.checkCancellation()
+            if generation < latestGlobalQueryGeneration {
+                throw FileIndexError.cancelledByNewerGeneration
+            }
+
+            let root = rawRoot.standardizedFileURL
+            try await collectEntriesRecursively(
+                in: root,
+                currentDepth: 0,
+                maxDepth: max(0, maxDepth),
+                filter: filter,
+                excludedLowerSet: excludedSet,
+                trimmedQuery: trimmedQuery,
+                compactQuery: compactQuery,
+                generation: generation,
+                seenIDs: &seenIDs,
+                results: &scoredResults
+            )
+        }
+
+        let filtered = scoredResults.filter { node, _ in
+            if node.isDirectory && !node.isPackage {
+                return includePlainFolders
+            }
+            return true
+        }
+
+        let sorted = filtered.sorted { lhs, rhs in
+            if !trimmedQuery.isEmpty && lhs.1 != rhs.1 {
+                return lhs.1 > rhs.1
+            }
+            return Self.compare(lhs.0, rhs.0, by: .modifiedAt, ascending: false)
+        }
+
+        return Array(sorted.prefix(limit).map(\.0))
+    }
+
     public func query(in rootURL: URL, filter: FileQueryFilter, generation: UInt64) async throws -> [FileNode] {
         let standardizedRoot = rootURL.standardizedFileURL
         if let prevGen = latestGenerationByRoot[standardizedRoot], generation < prevGen {
@@ -1178,19 +1238,10 @@ public actor FileIndexEngine: FileIndexing {
         guard !tagNames.isEmpty else { return [] }
         var colors: [Int] = []
         for raw in tagNames {
-            let clean = raw.components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-            let code: Int? = switch clean {
-            case "gray", "grey", "灰色": 1
-            case "green", "绿色": 2
-            case "purple", "紫色": 3
-            case "blue", "蓝色": 4
-            case "yellow", "黄色": 5
-            case "red", "红色": 6
-            case "orange", "橙色": 7
-            default: nil
-            }
-            if let code, !colors.contains(code) {
-                colors.append(code)
+            if let recognized = FinderTagColor.recognizedColor(fromRawTagName: raw),
+               !colors.contains(recognized.rawValue)
+            {
+                colors.append(recognized.rawValue)
             }
         }
         return colors

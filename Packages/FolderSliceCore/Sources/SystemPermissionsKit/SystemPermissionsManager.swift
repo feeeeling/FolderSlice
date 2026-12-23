@@ -187,6 +187,13 @@ public final class SystemPermissionsManager: SystemPermissionsManaging, @uncheck
     private let prober: any PermissionProbing
     private let stateLock = OSAllocatedUnfairLock(initialState: MutableState())
 
+    /// 供自动化测试模拟 App Sandbox 下未获 Powerbox 令牌时 `bookmarkData(options: [.withSecurityScope])` 被拒绝的场景。
+    public var bookmarkCreatorOverride: (@Sendable (URL) throws -> Data)?
+    /// 供自动化测试无模态验证 `NSOpenPanel` Powerbox 回退授权流程。
+    @MainActor public var directoryOpenPanelOverride: (@MainActor (String, String, URL?) -> [URL])?
+    /// 供自动化测试无模态验证置顶文件/目录一键重定位 `NSOpenPanel` 预定位路径与回退授权流程。
+    @MainActor public var itemOpenPanelOverride: (@MainActor (String, String, URL?) -> URL?)?
+
     public init(prober: any PermissionProbing = LivePermissionProber()) {
         self.prober = prober
     }
@@ -324,6 +331,9 @@ public final class SystemPermissionsManager: SystemPermissionsManaging, @uncheck
 
     public func createBookmark(for url: URL) throws -> Data {
         let standardized = url.standardizedFileURL
+        if let bookmarkCreatorOverride {
+            return try bookmarkCreatorOverride(standardized)
+        }
         do {
             return try standardized.bookmarkData(
                 options: [.withSecurityScope],
@@ -429,8 +439,12 @@ public final class SystemPermissionsManager: SystemPermissionsManaging, @uncheck
     @MainActor
     public func presentDirectoryOpenPanel(
         title: String = "选择要加入「文件夹夹」的目录",
-        prompt: String = "添加文件夹"
+        prompt: String = "添加文件夹",
+        initialDirectoryURL: URL? = nil
     ) -> [URL] {
+        if let directoryOpenPanelOverride {
+            return directoryOpenPanelOverride(title, prompt, initialDirectoryURL).map(\.standardizedFileURL)
+        }
         let panel = NSOpenPanel()
         panel.title = title
         panel.prompt = prompt
@@ -439,6 +453,51 @@ public final class SystemPermissionsManager: SystemPermissionsManaging, @uncheck
         panel.allowsMultipleSelection = true
         panel.canCreateDirectories = true
         panel.resolvesAliases = true
+        if let initialDirectoryURL {
+            panel.directoryURL = initialDirectoryURL
+        }
+
+        let response = panel.runModal()
+        guard response == .OK else { return [] }
+        return panel.urls.map(\.standardizedFileURL)
+    }
+
+    @MainActor
+    public func presentSingleItemOpenPanel(
+        title: String,
+        prompt: String,
+        initialDirectoryURL: URL? = nil
+    ) -> URL? {
+        if let itemOpenPanelOverride {
+            return itemOpenPanelOverride(title, prompt, initialDirectoryURL)?.standardizedFileURL
+        }
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.prompt = prompt
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        if let initialDirectoryURL {
+            panel.directoryURL = initialDirectoryURL
+        }
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url?.standardizedFileURL
+    }
+
+    @MainActor
+    public func presentApplicationBundleOpenPanel(
+        title: String = "选择要加入边缘免打扰名单的应用 (.app)",
+        prompt: String = "添加免打扰应用"
+    ) -> [URL] {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.prompt = prompt
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
 
         let response = panel.runModal()
         guard response == .OK else { return [] }

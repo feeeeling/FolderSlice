@@ -45,7 +45,7 @@ private final class MockDragInspector: DragPasteboardInspecting {
     func dragPasteboardContainsFilePayload() -> Bool { hasFiles }
 }
 
-@Suite("TriggerEngine Topology, Coordinates & Hysteresis Tests")
+@Suite("TriggerEngine Topology, Coordinates & Hysteresis Tests", .serialized)
 struct TriggerEngineTests {
     @Test("Listen-only CGEventMask never subscribes to keyDown or keyUp")
     @MainActor
@@ -165,7 +165,7 @@ struct TriggerEngineTests {
         await engine.applyConfig(
             TriggerConfig(
                 enabledEdges: [.right, .left],
-                hoverDwellMilliseconds: 60,
+                hoverDwellMilliseconds: 300,
                 cornerBlindZonePt: 16.0,
                 enableDragToEdgeWake: true,
                 hotKeyCode: nil,
@@ -173,12 +173,34 @@ struct TriggerEngineTests {
             )
         )
 
-        // 1. Real wall-clock hysteresis: sub-threshold quick swipe (< 60ms) then move away -> 0 triggers
+        // 1. Real wall-clock hysteresis: sub-threshold quick swipe (< 300ms) then move away -> 0 triggers even after full window elapses.
+        // Yield on @MainActor (without vacating to the global timer queue) so dwellTask enters Task.sleep(300ms) deterministically
+        // without allowing a concurrent suite's cold AppKit initialization to stall @MainActor past the 300ms deadline.
+        var realIterator = engine.events.makeAsyncIterator()
         await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 1439.5, y: 400)))
-        try? await Task.sleep(for: .milliseconds(10))
+        await Task.yield()
+        await Task.yield()
         await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 800, y: 400)))
-        try? await Task.sleep(for: .milliseconds(80))
+        try? await Task.sleep(for: .milliseconds(340))
         #expect(engine.diagnostics.edgeHoverTriggerCount == 0)
+
+        // 1b. Positive real wall-clock dwell verification: staying at edge beyond 60ms fires .edgeHover via default Task.sleep sleeper
+        await engine.applyConfig(
+            TriggerConfig(
+                enabledEdges: [.right, .left],
+                hoverDwellMilliseconds: 60,
+                cornerBlindZonePt: 16.0,
+                enableDragToEdgeWake: true,
+                hotKeyCode: nil,
+                hotKeyModifiers: nil
+            )
+        )
+        await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 1439.5, y: 400)))
+        let realWallClockWake = await realIterator.next()
+        #expect(realWallClockWake?.source == .edgeHover)
+        #expect(realWallClockWake?.edge == .right)
+        #expect(engine.diagnostics.edgeHoverTriggerCount == 1)
+        await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 800, y: 400)))
 
         // 2. macOS 15 Window Tiling simulation: leftMouseDown + leftMouseDragged to edge WITHOUT file drag pasteboard change -> 0 triggers
         let fastEngine = TriggerEngine(
@@ -655,5 +677,92 @@ struct TriggerEngineTests {
         )
         let narrowedTopSegments = DisplayTopology(displays: [narrowedNotchDisplay]).exposedOuterEdgeSegments(for: 9, edge: .top)
         #expect(narrowedTopSegments == [120.0 ... 1080.0, 1480.0 ... 2280.0])
+    }
+
+    @Test("Phase 4 F-24: Main HotKey press/release duration tracking (Hold-to-Peek / Smart Hybrid) and Excluded DND App Blacklist suppression")
+    @MainActor
+    func phase4HotKeyHoldDurationAndExcludedAppSuppression() async {
+        let perms = StubPermissionManager()
+        let dragMock = MockDragInspector()
+        let singleDisplay = DisplayDescriptor(
+            displayID: 1,
+            quartzFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            appKitFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleAppKitFrame: CGRect(x: 0, y: 0, width: 1440, height: 875),
+            isPrimary: true
+        )
+        let engine = TriggerEngine(
+            permissionsManager: perms,
+            dragInspector: dragMock,
+            initialTopology: DisplayTopology(displays: [singleDisplay]),
+            dwellSleeper: { _ in }
+        )
+
+        var recordedHoldDurations: [Double] = []
+        engine.onMainHotKeyReleased = { heldMs in
+            recordedHoldDurations.append(heldMs)
+        }
+
+        await engine.applyConfig(
+            TriggerConfig(
+                enabledEdges: [.right],
+                hotKeyCode: nil,
+                hotKeyModifiers: nil,
+                hotKeyInteractionMode: .smartHybrid,
+                quickJumpHotKeyCode: nil,
+                quickJumpHotKeyModifiers: nil,
+                excludedBundleIDs: ["com.valvesoftware.steam"]
+            )
+        )
+
+        var iterator = engine.events.makeAsyncIterator()
+
+        // 1. Orphan release without preceding press is safely ignored
+        let t0 = ContinuousClock.now
+        engine.simulateMainHotKeyRelease(at: t0)
+        #expect(recordedHoldDurations.isEmpty)
+
+        // 2. Short tap (75ms) emits .globalHotKey and delivers exact 75ms hold duration
+        engine.simulateMainHotKeyPress(at: t0)
+        let pressEvent1 = await iterator.next()
+        #expect(pressEvent1?.source == .globalHotKey)
+        engine.simulateMainHotKeyRelease(at: t0 + .milliseconds(75))
+        #expect(recordedHoldDurations.count == 1)
+        #expect(recordedHoldDurations[0] >= 74.0 && recordedHoldDurations[0] <= 76.0)
+
+        // 3. Long hold (620ms) WITH synthetic/Karabiner key-repeat press at 420ms before release:
+        //    MUST ignore repeat press (no duplicate .globalHotKey) and report full 620ms hold duration!
+        let t1 = t0 + .milliseconds(500)
+        engine.simulateMainHotKeyPress(at: t1)
+        _ = await iterator.next()
+        engine.simulateMainHotKeyPress(at: t1 + .milliseconds(420)) // synthetic key-repeat while still held
+        #expect(engine.diagnostics.hotKeyTriggerCount == 2)
+        engine.simulateMainHotKeyRelease(at: t1 + .milliseconds(620))
+        #expect(recordedHoldDurations.count == 2)
+        #expect(recordedHoldDurations[1] >= 619.0 && recordedHoldDurations[1] <= 621.0)
+        #expect(engine.diagnostics.hotKeyTriggerCount == 2)
+
+        // 4. Shortcut recorder suspension blocks hotkey triggers while capturing in Preferences, then resumes cleanly
+        engine.setShortcutRecorderSuspended(true)
+        #expect(engine.isShortcutRecorderActive == true)
+        engine.simulateMainHotKeyPress(at: t1 + .milliseconds(800))
+        engine.simulateMainHotKeyRelease(at: t1 + .milliseconds(860))
+        #expect(engine.diagnostics.hotKeyTriggerCount == 2)
+        #expect(recordedHoldDurations.count == 2)
+        engine.setShortcutRecorderSuspended(false)
+        #expect(engine.isShortcutRecorderActive == false)
+
+        // 5. Excluded DND app ("com.valvesoftware.steam") suppresses edge hover & DragToEdgeWake while frontmost,
+        //    and immediately resumes edge wake once switched to a normal app ("com.apple.TextEdit")
+        engine.updateSuppressionContext(frontmostBundleID: "com.valvesoftware.steam", fullScreenDisplayIDs: [])
+        await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 1439.5, y: 450)))
+        #expect(engine.diagnostics.edgeHoverTriggerCount == 0)
+
+        await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 800, y: 450)))
+        engine.updateSuppressionContext(frontmostBundleID: "com.apple.TextEdit", fullScreenDisplayIDs: [])
+        await engine.processPointerSample(RawPointerSample(kind: .mouseMoved, quartzLocation: CGPoint(x: 1439.5, y: 450)))
+        let resumedWake = await iterator.next()
+        #expect(resumedWake?.source == .edgeHover)
+        #expect(engine.diagnostics.edgeHoverTriggerCount == 1)
     }
 }

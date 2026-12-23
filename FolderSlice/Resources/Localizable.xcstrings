@@ -65,6 +65,22 @@
         }
       }
     },
+    "Finder 标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder Tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder 标签"
+          }
+        }
+      }
+    },
     "Finder 标签颜色": {
       "localizations": {
         "en": {
@@ -81,6 +97,22 @@
         }
       }
     },
+    "JPEG (高兼容 88%)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JPEG (Compatible 88%)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JPEG (高兼容 88%)"
+          }
+        }
+      }
+    },
     "MIDI 序列": {
       "localizations": {
         "en": {
@@ -93,6 +125,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "MIDI 序列"
+          }
+        }
+      }
+    },
+    "Markdown 笔记 (.md)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown Note (.md)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown 笔记 (.md)"
           }
         }
       }
@@ -145,6 +193,22 @@
         }
       }
     },
+    "PNG (无损推荐)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PNG (Lossless)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PNG (无损推荐)"
+          }
+        }
+      }
+    },
     "Pin to Desktop 常驻层级：": {
       "localizations": {
         "en": {
@@ -193,6 +257,22 @@
         }
       }
     },
+    "Quick Jump 快捷键冲突，已自动恢复原快捷键": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Jump shortcut conflict — restored previous hotkey"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Jump 快捷键冲突，已自动恢复原快捷键"
+          }
+        }
+      }
+    },
     "SMF 格式 %d · 分辨率 %d TPQN · 预计时长 %.1f 秒": {
       "localizations": {
         "en": {
@@ -205,6 +285,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "SMF 格式 %d · 分辨率 %d TPQN · 预计时长 %.1f 秒"
+          }
+        }
+      }
+    },
+    "Space 预览 · ⌘C 拷贝 · ⌘V 粘贴": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space Preview · ⌘C Copy · ⌘V Paste"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space 预览 · ⌘C 拷贝 · ⌘V 粘贴"
           }
         }
       }
@@ -237,6 +333,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Swift Playground 包"
+          }
+        }
+      }
+    },
+    "WebP (离线轻量压缩)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebP (Compact Offline)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WebP (离线轻量压缩)"
           }
         }
       }
@@ -397,6 +509,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "… (仅预览前 48KB)"
+          }
+        }
+      }
+    },
+    "⌘V 截图默认落盘格式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default ⌘V Screenshot Format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘V 截图默认落盘格式"
           }
         }
       }
@@ -657,6 +785,22 @@
         }
       }
     },
+    "下载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载"
+          }
+        }
+      }
+    },
     "不启用双击修饰键": {
       "localizations": {
         "en": {
@@ -689,6 +833,22 @@
         }
       }
     },
+    "个人主目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人主目录"
+          }
+        }
+      }
+    },
     "临时暂停边缘悬停唤醒": {
       "localizations": {
         "en": {
@@ -717,6 +877,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "主可执行文件"
+          }
+        }
+      }
+    },
+    "主悬浮面板全局热键：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Main Panel Global Hotkey:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主悬浮面板全局热键："
           }
         }
       }
@@ -845,6 +1021,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "从置顶栏移除"
+          }
+        }
+      }
+    },
+    "从运行中应用选取…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From Running Apps…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从运行中应用选取…"
+          }
+        }
+      }
+    },
+    "从配置方案导入，请点击「重新定位」授权目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported from profile — click Relocate to authorize folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从配置方案导入，请点击「重新定位」授权目录"
+          }
+        }
+      }
+    },
+    "从配置方案导入，请点击重新定位原文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported from profile — click to relocate item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从配置方案导入，请点击重新定位原文件"
           }
         }
       }
@@ -1009,6 +1233,22 @@
         }
       }
     },
+    "停用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用"
+          }
+        }
+      }
+    },
     "停靠位置与桌面层级菜单": {
       "localizations": {
         "en": {
@@ -1069,6 +1309,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "全局快捷键、语言与登录启动"
+          }
+        }
+      }
+    },
+    "全局快捷键录制、Hold-to-Peek 模式、语言与启动 (Phase 4 F-24)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global Hotkey Recorder, Hold-to-Peek, Language & Login (Phase 4 F-24)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局快捷键录制、Hold-to-Peek 模式、语言与启动 (Phase 4 F-24)"
           }
         }
       }
@@ -1361,6 +1617,38 @@
         }
       }
     },
+    "创建副本 (⌘D)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate (⌘D)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建副本 (⌘D)"
+          }
+        }
+      }
+    },
+    "创建副本失败：目标目录不可写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to duplicate item(s): directory is not writable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建副本失败：目标目录不可写"
+          }
+        }
+      }
+    },
     "创建时间": {
       "localizations": {
         "en": {
@@ -1437,6 +1725,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "前景应用感知自动切换分组 (Bundle ID Context Rules — Phase 2 F-16)"
+          }
+        }
+      }
+    },
+    "剪贴板中未检测到可保存的文本内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No plain text found on clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板中未检测到可保存的文本内容"
+          }
+        }
+      }
+    },
+    "剪贴板中未检测到可落盘的内存图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No in-memory image found on clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板中未检测到可落盘的内存图片"
+          }
+        }
+      }
+    },
+    "剪贴板临时贴纸槽菜单": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Scratchpad Menu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板临时贴纸槽菜单"
+          }
+        }
+      }
+    },
+    "剪贴板截图 ⌘V 默认落盘格式：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default ⌘V Clipboard Image Format:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板截图 ⌘V 默认落盘格式："
+          }
+        }
+      }
+    },
+    "剪贴板截图落盘为 WebP (离线轻量)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Clipboard Image as WebP"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板截图落盘为 WebP (离线轻量)"
+          }
+        }
+      }
+    },
+    "剪贴板文本保存失败：目标目录不可写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to save clipboard text: destination folder is not writable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板文本保存失败：目标目录不可写"
+          }
+        }
+      }
+    },
+    "剪贴板暂无可落盘的文件、截图或文本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard has no files, screenshot, or text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板暂无可落盘的文件、截图或文本"
+          }
+        }
+      }
+    },
+    "剪贴板贴纸槽": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Scratchpad"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板贴纸槽"
+          }
+        }
+      }
+    },
+    "剪贴板贴纸槽：将截图/内存图片或文本直接落盘为文件 (⌘V)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard Scratchpad: Save clipboard screenshot/image or text directly as a file (⌘V)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板贴纸槽：将截图/内存图片或文本直接落盘为文件 (⌘V)"
           }
         }
       }
@@ -1697,6 +2129,22 @@
         }
       }
     },
+    "取消多选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Selection"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消多选"
+          }
+        }
+      }
+    },
     "取消桌面常驻固定": {
       "localizations": {
         "en": {
@@ -1809,6 +2257,38 @@
         }
       }
     },
+    "合并导入方案…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Import Profile…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并导入方案…"
+          }
+        }
+      }
+    },
+    "合并追加分组与规则": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge Groups & Rules"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并追加分组与规则"
+          }
+        }
+      }
+    },
     "名称": {
       "localizations": {
         "en": {
@@ -1837,6 +2317,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "后缀"
+          }
+        }
+      }
+    },
+    "向右移动分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Group Right"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右移动分组"
+          }
+        }
+      }
+    },
+    "向右移动置顶项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Pinned Item Right"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右移动置顶项"
+          }
+        }
+      }
+    },
+    "向左移动分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Group Left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左移动分组"
+          }
+        }
+      }
+    },
+    "向左移动置顶项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Pinned Item Left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左移动置顶项"
           }
         }
       }
@@ -1917,6 +2461,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "启用边缘热区："
+          }
+        }
+      }
+    },
+    "启用零权限 Quick Jump 组合键 (数字键 1–9 瞬切)：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Zero-TCC Quick Jump Hotkey (Press 1–9):"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用零权限 Quick Jump 组合键 (数字键 1–9 瞬切)："
           }
         }
       }
@@ -2353,6 +2913,22 @@
         }
       }
     },
+    "导入工作台配置方案 (.json)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Workspace Profile (.json)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入工作台配置方案 (.json)"
+          }
+        }
+      }
+    },
     "导入并绑定新的常用目录 (Security-Scoped Bookmark)": {
       "localizations": {
         "en": {
@@ -2365,6 +2941,102 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入并绑定新的常用目录 (Security-Scoped Bookmark)"
+          }
+        }
+      }
+    },
+    "导入配置方案失败：文件格式不兼容或已损坏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to import workspace profile: incompatible or corrupted JSON"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入配置方案失败：文件格式不兼容或已损坏"
+          }
+        }
+      }
+    },
+    "导出方案": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出方案"
+          }
+        }
+      }
+    },
+    "导出方案时会自动剥离设备绑定的二进制安全书签 (bookmarkData) 并将主目录路径脱敏为 ~/ 相对提示，保护隐私且支持多台 Mac 迁移分组拓扑、图标、快捷键、每目录视图/排序记忆与自动切组规则；导入时本机同名目录将自动绑定，缺失目录支持一键重定位。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporting strips device-bound binary bookmarkData and converts home paths to portable ~/ hints for safe multi-Mac migration of groups, icons, shortcuts, per-folder view/sort memory, and app rules; importing auto-binds matching local folders and marks missing ones for 1-click relocate."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出方案时会自动剥离设备绑定的二进制安全书签 (bookmarkData) 并将主目录路径脱敏为 ~/ 相对提示，保护隐私且支持多台 Mac 迁移分组拓扑、图标、快捷键、每目录视图/排序记忆与自动切组规则；导入时本机同名目录将自动绑定，缺失目录支持一键重定位。"
+          }
+        }
+      }
+    },
+    "导出脱敏工作台配置方案": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Sanitized Workspace Profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出脱敏工作台配置方案"
+          }
+        }
+      }
+    },
+    "导出脱敏配置方案 (.json)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Sanitized Profile (.json)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出脱敏配置方案 (.json)…"
+          }
+        }
+      }
+    },
+    "将剪贴板文本保存为 Markdown (.md)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Clipboard Text as Markdown (.md)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将剪贴板文本保存为 Markdown (.md)"
           }
         }
       }
@@ -2461,6 +3133,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "左侧边缘"
+          }
+        }
+      }
+    },
+    "已停用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
           }
         }
       }
@@ -2689,6 +3377,22 @@
         }
       }
     },
+    "已清除颜色标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleared Finder color tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除颜色标签"
+          }
+        }
+      }
+    },
     "已激活": {
       "localizations": {
         "en": {
@@ -2817,6 +3521,22 @@
         }
       }
     },
+    "废纸篓": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trash"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "废纸篓"
+          }
+        }
+      }
+    },
     "开启权限": {
       "localizations": {
         "en": {
@@ -2861,6 +3581,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "弹簧展开…"
+          }
+        }
+      }
+    },
+    "当以下任一应用处于前台（例如游戏、远程桌面、全屏观影播放器）时，自动暂停屏幕边缘悬停与 DragToEdgeWake 防误触，全局快捷键仍可随时呼出。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When any listed app is frontmost (e.g. games, remote desktop, media players), screen edge wake & DragToEdgeWake pause automatically while global hotkeys remain active."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当以下任一应用处于前台（例如游戏、远程桌面、全屏观影播放器）时，自动暂停屏幕边缘悬停与 DragToEdgeWake 防误触，全局快捷键仍可随时呼出。"
           }
         }
       }
@@ -2929,6 +3665,22 @@
         }
       }
     },
+    "当前未配置任何边缘免打扰应用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No excluded Do-Not-Disturb apps configured."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前未配置任何边缘免打扰应用。"
+          }
+        }
+      }
+    },
     "当前激活": {
       "localizations": {
         "en": {
@@ -2957,6 +3709,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前目录"
+          }
+        }
+      }
+    },
+    "当前目录将自动独立记忆视图与排序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View & Sort changes memorize per folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前目录将自动独立记忆视图与排序"
           }
         }
       }
@@ -3041,6 +3809,86 @@
         }
       }
     },
+    "快捷键冲突：该组合键已分配给 Quick Jump 径向菜单": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hotkey conflict: already assigned to Quick Jump radial menu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键冲突：该组合键已分配给 Quick Jump 径向菜单"
+          }
+        }
+      }
+    },
+    "快捷键冲突：该组合键已分配给主悬浮面板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hotkey conflict: already assigned to Main Floating Panel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键冲突：该组合键已分配给主悬浮面板"
+          }
+        }
+      }
+    },
+    "快捷键可能与系统或其他应用冲突，当前未能激活": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut conflicts with macOS or another app and could not be activated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键可能与系统或其他应用冲突，当前未能激活"
+          }
+        }
+      }
+    },
+    "快捷键呼出交互模式：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hotkey Behavior Mode:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键呼出交互模式："
+          }
+        }
+      }
+    },
+    "快捷键被系统或其他应用占用，已自动恢复原快捷键": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut is reserved by macOS or another app — restored previous hotkey"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键被系统或其他应用占用，已自动恢复原快捷键"
+          }
+        }
+      }
+    },
     "快速切换分组": {
       "localizations": {
         "en": {
@@ -3053,6 +3901,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "快速切换分组"
+          }
+        }
+      }
+    },
+    "快速添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Add"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速添加"
           }
         }
       }
@@ -3149,6 +4013,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复此快照"
+          }
+        }
+      }
+    },
+    "恢复默认 (⌥Space)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset (⌥Space)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认 (⌥Space)"
           }
         }
       }
@@ -3265,6 +4145,22 @@
         }
       }
     },
+    "打开方式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open With"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开方式"
+          }
+        }
+      }
+    },
     "抽屉": {
       "localizations": {
         "en": {
@@ -3293,6 +4189,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "拍号"
+          }
+        }
+      }
+    },
+    "拖入置顶": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop to Pin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖入置顶"
           }
         }
       }
@@ -3345,6 +4257,102 @@
         }
       }
     },
+    "拷贝": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝"
+          }
+        }
+      }
+    },
+    "拷贝项目 (⌘C)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Item (⌘C)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝项目 (⌘C)"
+          }
+        }
+      }
+    },
+    "按下切换显隐 (Toggle)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press to Toggle"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下切换显隐 (Toggle)"
+          }
+        }
+      }
+    },
+    "按下快捷键… (Esc取消)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press keys… (Esc)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下快捷键… (Esc取消)"
+          }
+        }
+      }
+    },
+    "按住预览 · 松开即收 (Hold-to-Peek)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to Peek · Release to Hide"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住预览 · 松开即收 (Hold-to-Peek)"
+          }
+        }
+      }
+    },
+    "授权挂载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorize"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权挂载"
+          }
+        }
+      }
+    },
     "授权辅助功能": {
       "localizations": {
         "en": {
@@ -3357,6 +4365,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "授权辅助功能"
+          }
+        }
+      }
+    },
+    "排序、过滤与按目录独立视图记忆": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort, Filter & Per-Folder View Memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排序、过滤与按目录独立视图记忆"
           }
         }
       }
@@ -3697,6 +4721,38 @@
         }
       }
     },
+    "文件夹夹 (Folder Slice) — 偏好设置 (v1.2)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice — Preferences (v1.2)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹夹 (Folder Slice) — 偏好设置 (v1.2)"
+          }
+        }
+      }
+    },
+    "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice — Preferences (v1.3)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)"
+          }
+        }
+      }
+    },
     "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)": {
       "localizations": {
         "en": {
@@ -3709,6 +4765,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)"
+          }
+        }
+      }
+    },
+    "文件夹夹尚未就绪": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice is not ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹夹尚未就绪"
           }
         }
       }
@@ -3789,6 +4861,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "文档"
+          }
+        }
+      }
+    },
+    "文稿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文稿"
           }
         }
       }
@@ -3921,6 +5009,22 @@
         }
       }
     },
+    "无效快捷键：请包含 ⌘ / ⌥ / ⌃ 修饰键或使用功能键 F1–F20": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid hotkey: include ⌘ / ⌥ / ⌃ modifier or use F1–F20"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效快捷键：请包含 ⌘ / ⌥ / ⌃ 修饰键或使用功能键 F1–F20"
+          }
+        }
+      }
+    },
     "无法创建目录安全书签": {
       "localizations": {
         "en": {
@@ -3949,6 +5053,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法创建置顶项安全书签"
+          }
+        }
+      }
+    },
+    "无法将文件夹粘贴或移动到其自身或子目录中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot paste or move a folder into itself or its subfolder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将文件夹粘贴或移动到其自身或子目录中"
           }
         }
       }
@@ -4065,6 +5185,22 @@
         }
       }
     },
+    "智能混合 (短按切换 · 长按 ≥280ms 松开即收)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Hybrid (Tap Toggle · Hold ≥280ms Peek)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能混合 (短按切换 · 长按 ≥280ms 松开即收)"
+          }
+        }
+      }
+    },
     "暂不支持的文本编码": {
       "localizations": {
         "en": {
@@ -4113,6 +5249,38 @@
         }
       }
     },
+    "更换分组图标": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Group Icon"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换分组图标"
+          }
+        }
+      }
+    },
+    "更新 Finder 标签失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to update Finder tag"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Finder 标签失败"
+          }
+        }
+      }
+    },
     "最低系统要求": {
       "localizations": {
         "en": {
@@ -4125,6 +5293,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "最低系统要求"
+          }
+        }
+      }
+    },
+    "最近": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recents"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近"
+          }
+        }
+      }
+    },
+    "最近修改文件聚合视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Modified Files View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近修改文件聚合视图"
+          }
+        }
+      }
+    },
+    "最近修改：聚合当前分组全部已绑定目录中最近修改的文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recents: Aggregate recently modified files across all folders in this group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近修改：聚合当前分组全部已绑定目录中最近修改的文件"
           }
         }
       }
@@ -4193,6 +5409,22 @@
         }
       }
     },
+    "未在服务请求中找到可处理的文件、图片或文本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No supported files, image, or text found in service request"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在服务请求中找到可处理的文件、图片或文本"
+          }
+        }
+      }
+    },
     "未授予辅助功能权限，已自动安全降级为 ⌃⌥Space 快捷键呼出 Quick Jump（不影响边缘悬停，也不拦截原生鼠标中键）。": {
       "localizations": {
         "en": {
@@ -4225,6 +5457,22 @@
         }
       }
     },
+    "未注册 / 快捷键冲突": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflict / Inactive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未注册 / 快捷键冲突"
+          }
+        }
+      }
+    },
     "未筛选": {
       "localizations": {
         "en": {
@@ -4253,6 +5501,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未解析到有效字幕时间轴条目"
+          }
+        }
+      }
+    },
+    "未设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未设置"
           }
         }
       }
@@ -4369,6 +5633,22 @@
         }
       }
     },
+    "松手即可将文件夹挂载到当前分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to Bind Folder(s) to This Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "松手即可将文件夹挂载到当前分组"
+          }
+        }
+      }
+    },
     "查看并复制编解码元数据卡片": {
       "localizations": {
         "en": {
@@ -4417,6 +5697,22 @@
         }
       }
     },
+    "标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tag"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签"
+          }
+        }
+      }
+    },
     "校验全部书签状态": {
       "localizations": {
         "en": {
@@ -4429,6 +5725,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "校验全部书签状态"
+          }
+        }
+      }
+    },
+    "桌面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面"
           }
         }
       }
@@ -4609,6 +5921,70 @@
         }
       }
     },
+    "浏览其他文件夹 (NSOpenPanel)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse Folder (NSOpenPanel)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览其他文件夹 (NSOpenPanel)…"
+          }
+        }
+      }
+    },
+    "浏览应用程序…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse Apps…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览应用程序…"
+          }
+        }
+      }
+    },
+    "添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加"
+          }
+        }
+      }
+    },
+    "添加免打扰应用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Excluded App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加免打扰应用"
+          }
+        }
+      }
+    },
     "添加常用文件夹": {
       "localizations": {
         "en": {
@@ -4705,6 +6081,22 @@
         }
       }
     },
+    "清除 Finder 标签失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to clear Finder color tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除 Finder 标签失败"
+          }
+        }
+      }
+    },
     "清除全部高级筛选条件": {
       "localizations": {
         "en": {
@@ -4753,6 +6145,38 @@
         }
       }
     },
+    "清除颜色标签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Color Tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除颜色标签"
+          }
+        }
+      }
+    },
+    "清除颜色标签 (⌃0)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Color Tags (⌃0)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除颜色标签 (⌃0)"
+          }
+        }
+      }
+    },
     "灰色": {
       "localizations": {
         "en": {
@@ -4797,6 +6221,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "点击切换至此分组，按 ⌃Tab 可循环切换分组，或将文件直接拖放到此标签"
+          }
+        }
+      }
+    },
+    "点击后直接按下新的组合键以规避与 Raycast / Alfred 等快捷键冲突": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click and press a new key combination to avoid Raycast / Alfred conflicts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击后直接按下新的组合键以规避与 Raycast / Alfred 等快捷键冲突"
           }
         }
       }
@@ -4913,6 +6353,22 @@
         }
       }
     },
+    "独立视图/排序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom View/Sort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立视图/排序"
+          }
+        }
+      }
+    },
     "界面语言 (Language)：": {
       "localizations": {
         "en": {
@@ -5009,6 +6465,22 @@
         }
       }
     },
+    "直接从 Finder 将文件夹拖入此处快速挂载，或点击下方常用目录预设一键授权。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag folder(s) from Finder here to bind instantly, or click a preset below to authorize."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接从 Finder 将文件夹拖入此处快速挂载，或点击下方常用目录预设一键授权。"
+          }
+        }
+      }
+    },
     "移入废纸篓失败": {
       "localizations": {
         "en": {
@@ -5085,6 +6557,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "移动冲突"
+          }
+        }
+      }
+    },
+    "移动所拷贝项目至此 (⌥⌘V)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Copied Items Here (⌥⌘V)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动所拷贝项目至此 (⌥⌘V)"
           }
         }
       }
@@ -5329,6 +6817,22 @@
         }
       }
     },
+    "粘贴所拷贝项目 (⌘V)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Copied Items (⌘V)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴所拷贝项目 (⌘V)"
+          }
+        }
+      }
+    },
     "系统未授予该目录读取权限": {
       "localizations": {
         "en": {
@@ -5425,6 +6929,22 @@
         }
       }
     },
+    "纯文本 (.txt)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plain Text (.txt)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯文本 (.txt)"
+          }
+        }
+      }
+    },
     "绿色": {
       "localizations": {
         "en": {
@@ -5485,6 +7005,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "网格缩略图尺寸："
+          }
+        }
+      }
+    },
+    "置顶": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
           }
         }
       }
@@ -5617,6 +7153,38 @@
         }
       }
     },
+    "覆盖替换导入…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace Import Profile…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖替换导入…"
+          }
+        }
+      }
+    },
+    "覆盖替换当前工作台": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace Current Workspace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "覆盖替换当前工作台"
+          }
+        }
+      }
+    },
     "视图与密度": {
       "localizations": {
         "en": {
@@ -5713,6 +7281,70 @@
         }
       }
     },
+    "请先退出「最近」聚合视图进入具体目录后再新建文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Recents view into a specific folder before creating a new folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先退出「最近」聚合视图进入具体目录后再新建文件夹"
+          }
+        }
+      }
+    },
+    "请先退出「最近」聚合视图进入具体目标目录后再保存剪贴板文本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Recents view into a specific folder before saving clipboard text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先退出「最近」聚合视图进入具体目标目录后再保存剪贴板文本"
+          }
+        }
+      }
+    },
+    "请先退出「最近」聚合视图进入具体目标目录后再粘贴": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Recents view into a specific destination folder before pasting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先退出「最近」聚合视图进入具体目标目录后再粘贴"
+          }
+        }
+      }
+    },
+    "请先退出「最近」聚合视图进入具体目标目录后再落盘剪贴板图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Recents view into a specific folder before saving clipboard image"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先退出「最近」聚合视图进入具体目标目录后再落盘剪贴板图片"
+          }
+        }
+      }
+    },
     "请求 / 打开设置": {
       "localizations": {
         "en": {
@@ -5757,6 +7389,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟随系统 (System)"
+          }
+        }
+      }
+    },
+    "跨设备脱敏工作台方案导入与导出 (Workspace Profile — Phase 5 F-28)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sanitized Cross-Device Workspace Profile Import & Export (Phase 5 F-28)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跨设备脱敏工作台方案导入与导出 (Workspace Profile — Phase 5 F-28)"
           }
         }
       }
@@ -5889,6 +7537,22 @@
         }
       }
     },
+    "转换": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换"
+          }
+        }
+      }
+    },
     "辅助功能 (Accessibility) — 鼠标中键拦截 Quick Jump 可选权限": {
       "localizations": {
         "en": {
@@ -5901,6 +7565,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "辅助功能 (Accessibility) — 鼠标中键拦截 Quick Jump 可选权限"
+          }
+        }
+      }
+    },
+    "输入应用 Bundle ID (如 com.valvesoftware.steam)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter App Bundle ID (e.g. com.valvesoftware.steam)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入应用 Bundle ID (如 com.valvesoftware.steam)…"
           }
         }
       }
@@ -5965,6 +7645,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入监听：检测中"
+          }
+        }
+      }
+    },
+    "边缘唤醒免打扰应用黑名单 (Do-Not-Disturb Excluded Apps — Phase 4 F-24)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edge-Wake Do-Not-Disturb App Blacklist (Phase 4 F-24)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边缘唤醒免打扰应用黑名单 (Do-Not-Disturb Excluded Apps — Phase 4 F-24)"
           }
         }
       }
@@ -6225,6 +7921,22 @@
         }
       }
     },
+    "选择要加入边缘唤醒免打扰名单的应用 (.app)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Apps to Exclude from Edge Wake (.app)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择要加入边缘唤醒免打扰名单的应用 (.app)"
+          }
+        }
+      }
+    },
     "速度": {
       "localizations": {
         "en": {
@@ -6461,6 +8173,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新绑定"
+          }
+        }
+      }
+    },
+    "重置此目录独立视图与排序": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Custom View & Sort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置此目录独立视图与排序"
+          }
+        }
+      }
+    },
+    "重置视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置视图"
           }
         }
       }
@@ -6705,6 +8449,22 @@
         }
       }
     },
+    "项目已位于当前目录中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items are already in this folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目已位于当前目录中"
+          }
+        }
+      }
+    },
     "预览与创作者工具": {
       "localizations": {
         "en": {
@@ -6781,6 +8541,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "黄色"
+          }
+        }
+      }
+    },
+    "默认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认"
+          }
+        }
+      }
+    },
+    "默认 (⌃⌥Space)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default (⌃⌥Space)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认 (⌃⌥Space)"
           }
         }
       }

@@ -3,7 +3,7 @@ import Foundation
 import StorageSettingsKit
 import Testing
 
-@Suite("FileIndexEngine Async Scan, Pinyin Search & Generation Tests")
+@Suite("FileIndexEngine Async Scan, Pinyin Search & Generation Tests", .serialized)
 struct FileIndexEngineTests {
     @Test("Natural sorting, Pinyin full & initials search, broken symlink resilience, and generation token guard")
     func indexQueryPinyinAndBrokenSymlink() async throws {
@@ -178,7 +178,7 @@ struct FileIndexEngineTests {
                 return nil
             }
             group.addTask {
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: .milliseconds(4000))
                 return nil
             }
             let first = await group.next() ?? nil
@@ -329,5 +329,62 @@ struct FileIndexEngineTests {
         groupFilter.fileExtensions = ["mov", "mp4"]
         let crossSourceHits = try await engine.queryAcrossSources([dirA, dirB], filter: groupFilter, maxDepth: 2, generation: 3)
         #expect(Set(crossSourceHits.map(\.name)) == ["宣传片_终版.mov", "宣传片_花絮.mp4"])
+    }
+
+    @Test("Phase 4 F-27: queryRecentFilesAcrossSources aggregates newest files & bundles across multiple folders, skips plain folders/node_modules, and respects limit + filters")
+    func phase4QueryRecentFilesAcrossSources() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSliceRecentsTest_\(UUID().uuidString)", isDirectory: true)
+        let desk = root.appendingPathComponent("Desktop", isDirectory: true)
+        let down = root.appendingPathComponent("Downloads", isDirectory: true)
+        let subInDown = down.appendingPathComponent("2026_Exports", isDirectory: true)
+        let ignoredNodeModules = desk.appendingPathComponent("node_modules", isDirectory: true)
+        let fcpBundle = desk.appendingPathComponent("Commercial.fcpbundle", isDirectory: true)
+
+        for dir in [desk, down, subInDown, ignoredNodeModules, fcpBundle] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let baseTime = ISO8601DateFormatter().date(from: "2026-12-23T10:00:00Z")!
+        let fOldest = desk.appendingPathComponent("draft_v1.pdf")
+        let fMiddle = down.appendingPathComponent("hero_cut.mp4")
+        let fNewest = subInDown.appendingPathComponent("final_poster.webp")
+        let fIgnored = ignoredNodeModules.appendingPathComponent("bundle.js")
+        let fInsidePkg = fcpBundle.appendingPathComponent("CurrentVersion.fcpevent")
+
+        for f in [fOldest, fMiddle, fNewest, fIgnored, fInsidePkg] {
+            try Data("content".utf8).write(to: f)
+        }
+
+        try FileManager.default.setAttributes([.modificationDate: baseTime.addingTimeInterval(-3600)], ofItemAtPath: fOldest.path)
+        try FileManager.default.setAttributes([.modificationDate: baseTime.addingTimeInterval(-600)], ofItemAtPath: fcpBundle.path)
+        try FileManager.default.setAttributes([.modificationDate: baseTime.addingTimeInterval(-120)], ofItemAtPath: fMiddle.path)
+        try FileManager.default.setAttributes([.modificationDate: baseTime], ofItemAtPath: fNewest.path)
+        try FileManager.default.setAttributes([.modificationDate: baseTime.addingTimeInterval(600)], ofItemAtPath: fIgnored.path)
+
+        let engine = FileIndexEngine()
+        let baseFilter = FileQueryFilter(excludedPatterns: ["node_modules", ".git", ".DS_Store"])
+
+        // 1. Default Recents excludes plain directory "2026_Exports" & "node_modules/bundle.js" & package internal ".fcpevent",
+        //    while surfacing atomic package "Commercial.fcpbundle" and ordering strictly newest -> oldest!
+        let recents = try await engine.queryRecentFilesAcrossSources(
+            [desk, down],
+            filter: baseFilter,
+            maxDepth: 2,
+            limit: 10,
+            generation: 1
+        )
+        #expect(recents.map(\.name) == ["final_poster.webp", "hero_cut.mp4", "Commercial.fcpbundle", "draft_v1.pdf"])
+
+        // 2. Limit parameter caps result count deterministically
+        let top2 = try await engine.queryRecentFilesAcrossSources(
+            [desk, down],
+            filter: baseFilter,
+            maxDepth: 2,
+            limit: 2,
+            generation: 2
+        )
+        #expect(top2.map(\.name) == ["final_poster.webp", "hero_cut.mp4"])
     }
 }

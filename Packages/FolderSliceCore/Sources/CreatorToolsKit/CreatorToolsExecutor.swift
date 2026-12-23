@@ -147,6 +147,13 @@ public struct MediaMetadataSummary: Sendable, Codable, Equatable {
 public enum CreatorToolTask: Sendable, Equatable {
     case compressImages(urls: [URL], format: ExportImageFormat, quality: Double)
     case transformImages(urls: [URL], options: ImageTransformOptions)
+    case materializeImageData(
+        imageData: Data,
+        destinationDirectory: URL,
+        baseFileName: String,
+        format: ExportImageFormat,
+        quality: Double
+    )
     case recognizeTextOCR(imageURL: URL, languages: [String])
     case transcodeMedia(url: URL, preset: MediaExportPreset)
     case inspectMediaMetadata(url: URL)
@@ -268,6 +275,23 @@ public actor CreatorToolsExecutor: CreatorToolsExecuting {
                 progress(1.0)
                 return CreatorToolResult(
                     producedURLs: produced,
+                    extractedText: nil,
+                    durationMilliseconds: Self.elapsedMilliseconds(since: start)
+                )
+
+            case .materializeImageData(let imageData, let destinationDirectory, let baseFileName, let format, let quality):
+                let outputURL = try autoreleasepool {
+                    try Self.performMaterializeImageData(
+                        imageData: imageData,
+                        destinationDirectory: destinationDirectory,
+                        baseFileName: baseFileName,
+                        format: format,
+                        quality: quality
+                    )
+                }
+                progress(1.0)
+                return CreatorToolResult(
+                    producedURLs: [outputURL],
                     extractedText: nil,
                     durationMilliseconds: Self.elapsedMilliseconds(since: start)
                 )
@@ -473,6 +497,148 @@ public actor CreatorToolsExecutor: CreatorToolsExecuting {
 
         try FileManager.default.moveItem(at: tempURL, to: finalURL)
         return finalURL
+    }
+
+    /// Phase 5 F-30：将剪贴板内存位图数据（PNG / TIFF / JPEG / HEIC / WebP 等）100% 离线编码并无冲突原子落盘为独立图片文件。
+    private static func performMaterializeImageData(
+        imageData: Data,
+        destinationDirectory: URL,
+        baseFileName: String,
+        format: ExportImageFormat,
+        quality: Double
+    ) throws -> URL {
+        try Task.checkCancellation()
+        let standardizedDir = destinationDirectory.standardizedFileURL
+        guard !imageData.isEmpty else {
+            throw CreatorToolError.exportSessionFailed("Clipboard image data is empty")
+        }
+
+        let fileManager = FileManager()
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: standardizedDir.path, isDirectory: &isDir),
+              isDir.boolValue,
+              fileManager.isWritableFile(atPath: standardizedDir.path)
+        else {
+            throw CreatorToolError.exportSessionFailed("Destination directory is not writable: \(standardizedDir.lastPathComponent)")
+        }
+
+        let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let imageSource = CGImageSourceCreateWithData(imageData as CFData, sourceOpts as CFDictionary),
+              CGImageSourceGetCount(imageSource) > 0
+        else {
+            throw CreatorToolError.unsupportedInputFormat(standardizedDir.appendingPathComponent(baseFileName))
+        }
+
+        let rawProps = (CGImageSourceCopyPropertiesAtIndex(imageSource, 0, sourceOpts as CFDictionary) as? [CFString: Any]) ?? [:]
+        let srcWidth = (rawProps[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let srcHeight = (rawProps[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let naturalMaxEdge = max(srcWidth, srcHeight)
+
+        let cgImage: CGImage
+        if naturalMaxEdge > 0 {
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: naturalMaxEdge,
+            ]
+            if let oriented = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, thumbOpts as CFDictionary) {
+                cgImage = oriented
+            } else if let fallback = CGImageSourceCreateImageAtIndex(imageSource, 0, sourceOpts as CFDictionary) {
+                cgImage = fallback
+            } else {
+                throw CreatorToolError.unsupportedInputFormat(standardizedDir.appendingPathComponent(baseFileName))
+            }
+        } else if let direct = CGImageSourceCreateImageAtIndex(imageSource, 0, sourceOpts as CFDictionary) {
+            cgImage = direct
+        } else {
+            throw CreatorToolError.unsupportedInputFormat(standardizedDir.appendingPathComponent(baseFileName))
+        }
+
+        let sanitizedStem = sanitizeScratchpadBaseFileName(baseFileName)
+        let ext = format.fileExtension
+        let finalURL = makeNonCollidingDirectFileURL(
+            in: standardizedDir,
+            baseStem: sanitizedStem,
+            fileExtension: ext,
+            fileManager: fileManager
+        )
+        let tempURL = standardizedDir.appendingPathComponent(".\(UUID().uuidString).part.\(ext)")
+        defer {
+            try? fileManager.removeItem(at: tempURL)
+        }
+
+        let clampedQuality = max(0.05, min(1.0, quality))
+        switch format {
+        case .webp:
+            guard let webpData = WebPVP8LEncoder.encode(cgImage, quality: clampedQuality) else {
+                throw CreatorToolError.exportSessionFailed("WebP VP8L encoding failed for clipboard image")
+            }
+            try webpData.write(to: tempURL, options: .atomic)
+
+        case .jpeg, .png, .heic:
+            var destProps: [CFString: Any] = [
+                kCGImagePropertyOrientation: 1,
+                kCGImageDestinationMergeMetadata: false,
+            ]
+            if format == .jpeg || format == .heic {
+                destProps[kCGImageDestinationLossyCompressionQuality] = clampedQuality
+            }
+            let imageToWrite: CGImage = (format == .jpeg)
+                ? (flattenOntoWhiteIfTransparent(cgImage) ?? cgImage)
+                : cgImage
+            guard let destination = CGImageDestinationCreateWithURL(
+                tempURL as CFURL,
+                format.utTypeIdentifier as CFString,
+                1,
+                nil
+            ) else {
+                throw CreatorToolError.exportSessionFailed("ImageIO destination unavailable for \(format.rawValue)")
+            }
+            CGImageDestinationAddImage(destination, imageToWrite, destProps as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                throw CreatorToolError.exportSessionFailed("Failed finalizing clipboard \(format.rawValue) image")
+            }
+        }
+
+        try Task.checkCancellation()
+        try fileManager.moveItem(at: tempURL, to: finalURL)
+        return finalURL.standardizedFileURL
+    }
+
+    private static func sanitizeScratchpadBaseFileName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        if trimmed.isEmpty || trimmed == "." || trimmed == ".." {
+            return "Clipboard"
+        }
+        return trimmed
+    }
+
+    private static func makeNonCollidingDirectFileURL(
+        in directory: URL,
+        baseStem: String,
+        fileExtension: String,
+        fileManager: FileManager
+    ) -> URL {
+        let cleanExt = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        let firstName = cleanExt.isEmpty ? baseStem : "\(baseStem).\(cleanExt)"
+        let firstURL = directory.appendingPathComponent(firstName)
+        if !fileManager.fileExists(atPath: firstURL.path) {
+            return firstURL
+        }
+        var counter = 2
+        while counter < 10_000 {
+            let candidateName = cleanExt.isEmpty ? "\(baseStem) (\(counter))" : "\(baseStem) (\(counter)).\(cleanExt)"
+            let candidateURL = directory.appendingPathComponent(candidateName)
+            if !fileManager.fileExists(atPath: candidateURL.path) {
+                return candidateURL
+            }
+            counter += 1
+        }
+        return directory.appendingPathComponent("\(baseStem)_\(UUID().uuidString.prefix(6)).\(cleanExt)")
     }
 
     private static func inferPreferredFormat(for url: URL, sourceUTI: String?) -> ExportImageFormat {

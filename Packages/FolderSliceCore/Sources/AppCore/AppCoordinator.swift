@@ -147,11 +147,21 @@ public final class AppCoordinator: AppCoordinating {
     public private(set) var cachedThumbnailDiskBytes: Int64 = 0
     public private(set) var availableBackupURLs: [URL] = []
     public private(set) var languageRevision: UInt64 = L10n.revision
+    /// 当前正在执行中的异步 UI 变更/I/O 任务数（用于 `shutdown()` 确定性取消及集成测试无竞态完成等待）。
+    public private(set) var activeBackgroundMutationCount: Int = 0
+    public var isIdleForTesting: Bool {
+        activeBackgroundMutationCount == 0 && !panelModel.isLoadingDirectory
+    }
+    /// Phase 4 F-26：可注入文件剪贴板（生产环境默认 `.general`，单元测试可绑定独立隔离 `NSPasteboard` 避免污染宿主系统剪贴板）。
+    public var fileClipboardPasteboard: NSPasteboard = .general
 
     private var activeGeneration: UInt64 = 0
+    private var trackedUIActionTasks: [UUID: Task<Void, Never>] = [:]
     private var isSettingsWindowPresented: Bool = false
     private var isRelaunchingApplication: Bool = false
     private var lastVisibleTriggerSource: TriggerSource = .statusBarClick
+    private var currentHotKeyPressOpenedPanel: Bool = false
+    private var pendingHoldToPeekDismissAfterDrag: Bool = false
     private var manualGroupLockUntil: ContinuousClock.Instant?
     private var manualOverrideDuringCurrentPanelSession: Bool = false
     private var currentDirectoryLoadTask: Task<Void, Never>?
@@ -165,6 +175,7 @@ public final class AppCoordinator: AppCoordinating {
     private var workspaceActiveSpaceObserver: NSObjectProtocol?
     private var appDidBecomeActiveObserver: NSObjectProtocol?
     private var languageDidChangeObserver: NSObjectProtocol?
+    private var pendingPreBootstrapServiceRequests: [(action: SystemServiceActionKind, payload: ExtractedSystemServicePayload)] = []
 
     public var panelModel: PanelPresentationModel {
         panelController.model
@@ -262,6 +273,9 @@ public final class AppCoordinator: AppCoordinating {
             self.triggerDiagnostics = diag
             self.syncDiagnosticsToUI()
         }
+        triggerEngine.onMainHotKeyReleased = { [weak self] heldMs in
+            self?.handleMainHotKeyReleased(heldMilliseconds: heldMs)
+        }
 
         await triggerEngine.applyConfig(snapshot.triggerConfig)
         let frontApp = NSWorkspace.shared.frontmostApplication
@@ -283,6 +297,14 @@ public final class AppCoordinator: AppCoordinating {
 
         reconcileLifecycleState()
 
+        if !pendingPreBootstrapServiceRequests.isEmpty {
+            let queuedServices = pendingPreBootstrapServiceRequests
+            pendingPreBootstrapServiceRequests.removeAll()
+            for req in queuedServices {
+                _ = await handleExtractedSystemServicePayload(req.payload, action: req.action)
+            }
+        }
+
         // 首次启动时温和展示分步式 Onboarding 向导（可随时跳过，绝不阻塞快捷键或菜单栏使用；
         // 仅在用户点击跳过/完成或主动关闭向导窗口时落盘完成标记，确保步骤 2 重启激活 Input Monitoring 后仍能续接步骤 3）
         if !uiPreferences.hasCompletedOnboarding {
@@ -298,6 +320,11 @@ public final class AppCoordinator: AppCoordinating {
 
     public func shutdown() async {
         lifecycleState = .shuttingDown
+        for (_, task) in trackedUIActionTasks {
+            task.cancel()
+        }
+        trackedUIActionTasks.removeAll()
+        activeBackgroundMutationCount = 0
         currentDirectoryLoadTask?.cancel()
         activeCreatorToolTask?.cancel()
         activeCreatorToolTask = nil
@@ -361,13 +388,37 @@ public final class AppCoordinator: AppCoordinating {
             return
         }
 
-        if event.source == .globalHotKey || event.source == .statusBarClick {
+        if event.source == .statusBarClick {
+            currentHotKeyPressOpenedPanel = false
+            pendingHoldToPeekDismissAfterDrag = false
             if panelController.isVisible {
                 panelController.hidePanel(animated: true)
                 reconcileLifecycleState()
                 syncDiagnosticsToUI()
                 return
             }
+        } else if event.source == .globalHotKey {
+            pendingHoldToPeekDismissAfterDrag = false
+            switch snapshot.triggerConfig.hotKeyInteractionMode {
+            case .toggle, .smartHybrid:
+                if panelController.isVisible {
+                    currentHotKeyPressOpenedPanel = false
+                    panelController.hidePanel(animated: true)
+                    reconcileLifecycleState()
+                    syncDiagnosticsToUI()
+                    return
+                }
+                currentHotKeyPressOpenedPanel = true
+            case .holdToPeek:
+                currentHotKeyPressOpenedPanel = true
+                if panelController.isVisible {
+                    reconcileLifecycleState()
+                    syncDiagnosticsToUI()
+                    return
+                }
+            }
+        } else {
+            currentHotKeyPressOpenedPanel = false
         }
 
         lastVisibleTriggerSource = event.source
@@ -376,6 +427,64 @@ public final class AppCoordinator: AppCoordinating {
         panelController.showPanel(near: event, mode: preferredDock)
         reconcileLifecycleState()
         syncDiagnosticsToUI()
+    }
+
+    /// Phase 4 F-24：响应主全局热键松开事件（支持 Hold-to-Peek 按住预览松开即收、Smart Hybrid ≥280ms 长按预览，以及跨应用拖拽中途松键防断流延迟收起）。
+    public func handleMainHotKeyReleased(heldMilliseconds: Double) {
+        let mode = snapshot.triggerConfig.hotKeyInteractionMode
+        let shouldDismissOnRelease: Bool = switch mode {
+        case .toggle:
+            false
+        case .holdToPeek:
+            true
+        case .smartHybrid:
+            currentHotKeyPressOpenedPanel && heldMilliseconds >= 280.0
+        }
+        currentHotKeyPressOpenedPanel = false
+        guard shouldDismissOnRelease,
+              panelController.isVisible,
+              !panelModel.isPinnedToDesktop,
+              !panelController.focusMode.isExplicitKeyFocused
+        else {
+            pendingHoldToPeekDismissAfterDrag = false
+            return
+        }
+
+        if panelController.dragDropCoordinator.isDraggingSessionActive
+            || panelModel.isOutboundDragActive
+            || panelModel.isInboundDragHovering
+            || panelModel.isAnyFileDragOverPanel
+            || panelModel.pendingDropConflict != nil
+        {
+            pendingHoldToPeekDismissAfterDrag = true
+            return
+        }
+
+        pendingHoldToPeekDismissAfterDrag = false
+        panelController.hidePanel(animated: true)
+        reconcileLifecycleState()
+        syncDiagnosticsToUI()
+    }
+
+    private func drainPendingHoldToPeekDismissIfEligible() {
+        guard pendingHoldToPeekDismissAfterDrag else { return }
+        guard !panelController.dragDropCoordinator.isDraggingSessionActive,
+              !panelModel.isOutboundDragActive,
+              !panelModel.isInboundDragHovering,
+              !panelModel.isAnyFileDragOverPanel,
+              panelModel.pendingDropConflict == nil
+        else {
+            return
+        }
+        pendingHoldToPeekDismissAfterDrag = false
+        if panelController.isVisible
+            && !panelModel.isPinnedToDesktop
+            && !panelController.focusMode.isExplicitKeyFocused
+        {
+            panelController.hidePanel(animated: true)
+            reconcileLifecycleState()
+            syncDiagnosticsToUI()
+        }
     }
 
     public func togglePanelFromStatusBar() async {
@@ -439,7 +548,6 @@ public final class AppCoordinator: AppCoordinating {
         panelModel.renamingNodeID = nil
         panelModel.selectedFileExtensions.removeAll()
         panelModel.selectedSourceID = targetGroup.sources.first?.id
-        panelModel.viewMode = targetGroup.preferredViewMode
         syncSnapshotToPanelModel()
         panelController.syncMultiSlotHandles()
         syncDiagnosticsToUI()
@@ -491,6 +599,39 @@ public final class AppCoordinator: AppCoordinating {
         snapshot.groups[idx].name = trimmed
         await persistSnapshotIfWritable()
         syncSnapshotToPanelModel()
+        syncDiagnosticsToUI()
+    }
+
+    public func setGroupSymbol(groupID: UUID, symbolName: String) async {
+        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = snapshot.groups.firstIndex(where: { $0.id == groupID })
+        else {
+            return
+        }
+        snapshot.groups[idx].symbolName = trimmed
+        await persistSnapshotIfWritable()
+        syncSnapshotToPanelModel()
+        panelController.syncMultiSlotHandles()
+        syncDiagnosticsToUI()
+    }
+
+    public func moveGroup(groupID: UUID, offset: Int) async {
+        guard offset != 0,
+              let currentIdx = snapshot.groups.firstIndex(where: { $0.id == groupID })
+        else {
+            return
+        }
+        let targetIdx = max(0, min(snapshot.groups.count - 1, currentIdx + offset))
+        guard targetIdx != currentIdx else { return }
+        let moved = snapshot.groups.remove(at: currentIdx)
+        snapshot.groups.insert(moved, at: targetIdx)
+        for i in snapshot.groups.indices {
+            snapshot.groups[i].sortOrder = i
+        }
+        await persistSnapshotIfWritable()
+        syncSnapshotToPanelModel()
+        panelController.syncMultiSlotHandles()
         syncDiagnosticsToUI()
     }
 
@@ -640,6 +781,74 @@ public final class AppCoordinator: AppCoordinating {
         syncDiagnosticsToUI()
     }
 
+    @discardableResult
+    public func pinURLs(_ urls: [URL]) async -> Int {
+        guard let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }) else { return 0 }
+        var addedCount = 0
+        for rawURL in urls {
+            let standardized = rawURL.standardizedFileURL
+            guard FileManager.default.fileExists(atPath: standardized.path) else { continue }
+            let alreadyPinned = snapshot.groups[gIdx].pinnedItems.contains { item in
+                let resolvedPath = panelModel.resolvedPinnedNodes[item.id]?.url.standardizedFileURL.path
+                    ?? item.bookmark.lastKnownPath
+                return URL(fileURLWithPath: resolvedPath).standardizedFileURL == standardized
+            }
+            guard !alreadyPinned,
+                  let bookmarkData = try? permissionsManager.createBookmark(for: standardized)
+            else {
+                continue
+            }
+            _ = permissionsManager.beginAccessingSecurityScope(for: standardized)
+            let record = BookmarkRecord(
+                bookmarkData: bookmarkData,
+                lastKnownPath: standardized.path,
+                lastVerifiedAt: Date(),
+                isStale: false
+            )
+            let node = Self.buildLightweightNode(for: standardized)
+            let pinned = PinnedItem(
+                groupID: snapshot.groups[gIdx].id,
+                bookmark: record,
+                customLabel: node.name,
+                sortOrder: snapshot.groups[gIdx].pinnedItems.count
+            )
+            snapshot.groups[gIdx].pinnedItems.append(pinned)
+            panelModel.resolvedPinnedNodes[pinned.id] = node
+            panelModel.brokenPinnedReasons.removeValue(forKey: pinned.id)
+            addedCount += 1
+        }
+        if addedCount > 0 {
+            await persistSnapshotIfWritable()
+            syncSnapshotToPanelModel()
+            syncDiagnosticsToUI()
+            panelModel.statusBannerMessage = L10n.tr(
+                "已固定 \(addedCount) 个项目到置顶栏",
+                "Pinned \(addedCount) item(s) to current group"
+            )
+        }
+        return addedCount
+    }
+
+    public func movePinnedItem(pinnedID: UUID, offset: Int) async {
+        guard offset != 0 else { return }
+        for gIdx in snapshot.groups.indices {
+            var sorted = snapshot.groups[gIdx].pinnedItems.sorted(by: { $0.sortOrder < $1.sortOrder })
+            guard let pIdx = sorted.firstIndex(where: { $0.id == pinnedID }) else { continue }
+            let targetIdx = max(0, min(sorted.count - 1, pIdx + offset))
+            guard targetIdx != pIdx else { return }
+            let moved = sorted.remove(at: pIdx)
+            sorted.insert(moved, at: targetIdx)
+            for i in sorted.indices {
+                sorted[i].sortOrder = i
+            }
+            snapshot.groups[gIdx].pinnedItems = sorted
+            await persistSnapshotIfWritable()
+            syncSnapshotToPanelModel()
+            syncDiagnosticsToUI()
+            return
+        }
+    }
+
     public func unpinItem(pinnedID: UUID) async {
         for gIdx in snapshot.groups.indices {
             if let pIdx = snapshot.groups[gIdx].pinnedItems.firstIndex(where: { $0.id == pinnedID }) {
@@ -657,13 +866,17 @@ public final class AppCoordinator: AppCoordinating {
     }
 
     public func relinkPinnedItem(pinnedID: UUID) async {
-        let panel = NSOpenPanel()
-        panel.title = L10n.tr("重新定位已移动的置顶项目", "Relocate Moved Pinned Item")
-        panel.prompt = L10n.tr("重新绑定", "Relink")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let newURL = panel.url?.standardizedFileURL else { return }
+        let existingPin = snapshot.groups.lazy
+            .flatMap(\.pinnedItems)
+            .first(where: { $0.id == pinnedID })
+        let initialDir = Self.bestInitialDirectoryURL(forLastKnownPath: existingPin?.bookmark.lastKnownPath)
+        guard let newURL = permissionsManager.presentSingleItemOpenPanel(
+            title: L10n.tr("重新定位已移动的置顶项目", "Relocate Moved Pinned Item"),
+            prompt: L10n.tr("重新绑定", "Relink"),
+            initialDirectoryURL: initialDir
+        ) else {
+            return
+        }
         guard let newData = try? permissionsManager.createBookmark(for: newURL) else { return }
 
         for gIdx in snapshot.groups.indices {
@@ -671,8 +884,15 @@ public final class AppCoordinator: AppCoordinating {
                 if let oldNode = panelModel.resolvedPinnedNodes.removeValue(forKey: pinnedID) {
                     permissionsManager.endAccessingSecurityScope(for: oldNode.url)
                 }
+                let previousExpectedPath = URL(
+                    fileURLWithPath: snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.lastKnownPath
+                ).standardizedFileURL.path
+                let existingLabel = snapshot.groups[gIdx].pinnedItems[pIdx].customLabel?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 _ = permissionsManager.beginAccessingSecurityScope(for: newURL)
-                snapshot.groups[gIdx].pinnedItems[pIdx].customLabel = newURL.lastPathComponent
+                if newURL.path != previousExpectedPath || (existingLabel?.isEmpty ?? true) {
+                    snapshot.groups[gIdx].pinnedItems[pIdx].customLabel = newURL.lastPathComponent
+                }
                 snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.bookmarkData = newData
                 snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.lastKnownPath = newURL.path
                 snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.lastVerifiedAt = Date()
@@ -695,6 +915,13 @@ public final class AppCoordinator: AppCoordinating {
         baseName: String = L10n.tr("新建文件夹", "New Folder"),
         beginInlineRenameIfVisible: Bool = true
     ) async -> URL? {
+        guard !panelModel.isRecentsModeActive else {
+            panelModel.statusBannerMessage = L10n.tr(
+                "请先退出「最近」聚合视图进入具体目录后再新建文件夹",
+                "Exit Recents view into a specific folder before creating a new folder"
+            )
+            return nil
+        }
         guard let parentURL = panelModel.activeBrowseDirectoryURL else { return nil }
         do {
             let createdURL = try panelController.dragDropCoordinator.createNewFolder(
@@ -820,7 +1047,66 @@ public final class AppCoordinator: AppCoordinating {
         }
     }
 
-    public func addFolderSource(url: URL) async {
+    public func promptAndAddFolderPreset(_ preset: StandardFolderPreset) async {
+        let targetDir = preset.resolvedDirectoryURL()
+        let urls = permissionsManager.presentDirectoryOpenPanel(
+            title: L10n.tr("授权添加「\(preset.displayName)」目录", "Authorize “\(preset.displayName)” Folder"),
+            prompt: L10n.tr("添加文件夹", "Add Folder"),
+            initialDirectoryURL: targetDir
+        )
+        guard !urls.isEmpty else { return }
+        for url in urls {
+            await addFolderSource(url: url)
+        }
+    }
+
+    @discardableResult
+    public func bindDroppedFolderURLs(
+        _ urls: [URL],
+        allowOpenPanelFallbackOnBookmarkFailure: Bool = false
+    ) async -> Int {
+        var validDirs: [URL] = []
+        for rawURL in urls {
+            let standardized = rawURL.standardizedFileURL
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir),
+                  isDir.boolValue
+            else {
+                continue
+            }
+            let isPkg = FileIndexEngine.isKnownPackageExtension(standardized.pathExtension)
+                || ((try? standardized.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+            if !isPkg {
+                validDirs.append(standardized)
+            }
+        }
+        guard !validDirs.isEmpty else { return 0 }
+
+        var boundCount = 0
+        for dirURL in validDirs {
+            let countBefore = activeGroup?.sources.count ?? 0
+            await addFolderSource(
+                url: dirURL,
+                allowOpenPanelFallbackOnBookmarkFailure: allowOpenPanelFallbackOnBookmarkFailure
+            )
+            let countAfter = activeGroup?.sources.count ?? 0
+            if countAfter > countBefore || (activeGroup?.sources.contains(where: { panelModel.resolvedSourceURLs[$0.id]?.standardizedFileURL == dirURL }) == true) {
+                boundCount += 1
+            }
+        }
+        if boundCount > 0 {
+            panelModel.statusBannerMessage = L10n.tr(
+                "已挂载 \(boundCount) 个目录到当前分组",
+                "Bound \(boundCount) folder(s) to current group"
+            )
+        }
+        return boundCount
+    }
+
+    public func addFolderSource(
+        url: URL,
+        allowOpenPanelFallbackOnBookmarkFailure: Bool = false
+    ) async {
         let standardized = url.standardizedFileURL
         if snapshot.groups.isEmpty {
             snapshot = .makeDefault()
@@ -843,6 +1129,24 @@ public final class AppCoordinator: AppCoordinating {
         _ = permissionsManager.probeImmediateDirectoryReadAccess(standardized)
 
         guard let bookmarkData = try? permissionsManager.createBookmark(for: standardized) else {
+            if allowOpenPanelFallbackOnBookmarkFailure {
+                // App Sandbox (MAS Lite) 下直接从 Finder 拖入未授权目录时，若 sandboxd 要求显式 Powerbox 令牌才能签发持久化安全书签，
+                // 自动弹出预定位到该目录的 NSOpenPanel 一键确认授权。
+                let authorizedURLs = permissionsManager.presentDirectoryOpenPanel(
+                    title: L10n.tr(
+                        "确认授权挂载目录「\(standardized.lastPathComponent)」",
+                        "Authorize Folder “\(standardized.lastPathComponent)”"
+                    ),
+                    prompt: L10n.tr("授权挂载", "Authorize"),
+                    initialDirectoryURL: standardized
+                )
+                if !authorizedURLs.isEmpty {
+                    for authURL in authorizedURLs {
+                        await addFolderSource(url: authURL, allowOpenPanelFallbackOnBookmarkFailure: false)
+                    }
+                    return
+                }
+            }
             panelModel.statusBannerMessage = L10n.tr("无法创建目录安全书签", "Unable to create security-scoped folder bookmark")
             return
         }
@@ -875,9 +1179,14 @@ public final class AppCoordinator: AppCoordinating {
     }
 
     public func relinkFolderSource(sourceID: UUID) async {
+        let existingSource = snapshot.groups.lazy
+            .flatMap(\.sources)
+            .first(where: { $0.id == sourceID })
+        let initialDir = Self.bestInitialDirectoryURL(forLastKnownPath: existingSource?.bookmark.lastKnownPath)
         let selected = permissionsManager.presentDirectoryOpenPanel(
             title: L10n.tr("重新定位已移动的文件夹", "Relocate Moved Folder"),
-            prompt: L10n.tr("重新绑定", "Relink")
+            prompt: L10n.tr("重新绑定", "Relink"),
+            initialDirectoryURL: initialDir
         )
         guard let newURL = selected.first else { return }
         _ = permissionsManager.probeImmediateDirectoryReadAccess(newURL)
@@ -896,8 +1205,15 @@ public final class AppCoordinator: AppCoordinating {
                     }
                 }
 
+                let previousExpectedPath = URL(
+                    fileURLWithPath: snapshot.groups[gIdx].sources[sIdx].bookmark.lastKnownPath
+                ).standardizedFileURL.path
+                let existingName = snapshot.groups[gIdx].sources[sIdx].displayName
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 _ = permissionsManager.beginAccessingSecurityScope(for: newURL)
-                snapshot.groups[gIdx].sources[sIdx].displayName = newURL.lastPathComponent
+                if newURL.path != previousExpectedPath || existingName.isEmpty {
+                    snapshot.groups[gIdx].sources[sIdx].displayName = newURL.lastPathComponent
+                }
                 snapshot.groups[gIdx].sources[sIdx].bookmark.bookmarkData = newData
                 snapshot.groups[gIdx].sources[sIdx].bookmark.lastKnownPath = newURL.path
                 snapshot.groups[gIdx].sources[sIdx].bookmark.lastVerifiedAt = Date()
@@ -916,6 +1232,29 @@ public final class AppCoordinator: AppCoordinating {
         syncSnapshotToPanelModel()
         syncDiagnosticsToUI()
         await reloadActiveSourceDirectory()
+    }
+
+    private static func bestInitialDirectoryURL(forLastKnownPath rawPath: String?) -> URL? {
+        guard let rawPath, !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        var candidate = URL(fileURLWithPath: rawPath).standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        for _ in 0 ..< 8 {
+            if fm.fileExists(atPath: candidate.path, isDirectory: &isDir) {
+                if isDir.boolValue {
+                    let isPkg = FileIndexEngine.isKnownPackageExtension(candidate.pathExtension)
+                        || ((try? candidate.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                    return isPkg ? candidate.deletingLastPathComponent().standardizedFileURL : candidate
+                }
+                return candidate.deletingLastPathComponent().standardizedFileURL
+            }
+            let parent = candidate.deletingLastPathComponent().standardizedFileURL
+            if parent.path == candidate.path { break }
+            candidate = parent
+        }
+        return nil
     }
 
     public func removeFolderSource(sourceID: UUID) async {
@@ -996,6 +1335,52 @@ public final class AppCoordinator: AppCoordinating {
             for sIdx in snapshot.groups[gIdx].sources.indices {
                 let source = snapshot.groups[gIdx].sources[sIdx]
                 let previousURL = panelModel.resolvedSourceURLs[source.id]
+                if source.bookmark.bookmarkData.isEmpty {
+                    let hintPath = source.bookmark.lastKnownPath
+                    let candidateURL = URL(fileURLWithPath: hintPath).standardizedFileURL
+                    var isDir: ObjCBool = false
+                    let existsAsPlainDir: Bool = {
+                        guard !hintPath.isEmpty,
+                              FileManager.default.fileExists(atPath: candidateURL.path, isDirectory: &isDir),
+                              isDir.boolValue
+                        else { return false }
+                        let isPkg = FileIndexEngine.isKnownPackageExtension(candidateURL.pathExtension)
+                            || ((try? candidateURL.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                        return !isPkg
+                    }()
+
+                    if existsAsPlainDir,
+                       let healedData = try? permissionsManager.createBookmark(for: candidateURL)
+                    {
+                        if let previousURL, previousURL != candidateURL {
+                            permissionsManager.endAccessingSecurityScope(for: previousURL)
+                            await fileIndexEngine.stopWatching(urls: [previousURL])
+                        }
+                        if previousURL != candidateURL {
+                            _ = permissionsManager.beginAccessingSecurityScope(for: candidateURL)
+                        }
+                        snapshot.groups[gIdx].sources[sIdx].bookmark.bookmarkData = healedData
+                        snapshot.groups[gIdx].sources[sIdx].bookmark.lastKnownPath = candidateURL.path
+                        snapshot.groups[gIdx].sources[sIdx].bookmark.lastVerifiedAt = Date()
+                        snapshot.groups[gIdx].sources[sIdx].bookmark.isStale = false
+                        panelModel.resolvedSourceURLs[source.id] = candidateURL
+                        panelModel.brokenSourceReasons.removeValue(forKey: source.id)
+                        watchURLs.append(candidateURL)
+                        didRefreshAnyStaleBookmark = true
+                    } else {
+                        if let previousURL {
+                            panelModel.resolvedSourceURLs.removeValue(forKey: source.id)
+                            permissionsManager.endAccessingSecurityScope(for: previousURL)
+                            await fileIndexEngine.stopWatching(urls: [previousURL])
+                        }
+                        snapshot.groups[gIdx].sources[sIdx].bookmark.isStale = true
+                        panelModel.brokenSourceReasons[source.id] = L10n.tr(
+                            "从配置方案导入，请点击「重新定位」授权目录",
+                            "Imported from profile — click Relocate to authorize folder"
+                        )
+                    }
+                    continue
+                }
                 do {
                     let (resolvedURL, isStale) = try permissionsManager.resolveBookmark(
                         source.bookmark.bookmarkData,
@@ -1056,6 +1441,39 @@ public final class AppCoordinator: AppCoordinating {
             for pIdx in snapshot.groups[gIdx].pinnedItems.indices {
                 let pinned = snapshot.groups[gIdx].pinnedItems[pIdx]
                 let previousPinURL = panelModel.resolvedPinnedNodes[pinned.id]?.url
+                if pinned.bookmark.bookmarkData.isEmpty {
+                    let hintPath = pinned.bookmark.lastKnownPath
+                    let candidateURL = URL(fileURLWithPath: hintPath).standardizedFileURL
+                    if !hintPath.isEmpty,
+                       FileManager.default.fileExists(atPath: candidateURL.path),
+                       let healedData = try? permissionsManager.createBookmark(for: candidateURL)
+                    {
+                        if let previousPinURL, previousPinURL != candidateURL {
+                            permissionsManager.endAccessingSecurityScope(for: previousPinURL)
+                        }
+                        if previousPinURL != candidateURL {
+                            _ = permissionsManager.beginAccessingSecurityScope(for: candidateURL)
+                        }
+                        snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.bookmarkData = healedData
+                        snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.lastKnownPath = candidateURL.path
+                        snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.lastVerifiedAt = Date()
+                        snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.isStale = false
+                        panelModel.resolvedPinnedNodes[pinned.id] = Self.buildLightweightNode(for: candidateURL)
+                        panelModel.brokenPinnedReasons.removeValue(forKey: pinned.id)
+                        didRefreshAnyStaleBookmark = true
+                    } else {
+                        if let previousPinURL {
+                            panelModel.resolvedPinnedNodes.removeValue(forKey: pinned.id)
+                            permissionsManager.endAccessingSecurityScope(for: previousPinURL)
+                        }
+                        snapshot.groups[gIdx].pinnedItems[pIdx].bookmark.isStale = true
+                        panelModel.brokenPinnedReasons[pinned.id] = L10n.tr(
+                            "从配置方案导入，请点击重新定位原文件",
+                            "Imported from profile — click to relocate item"
+                        )
+                    }
+                    continue
+                }
                 do {
                     let (resolvedURL, isStale) = try permissionsManager.resolveBookmark(
                         pinned.bookmark.bookmarkData,
@@ -1158,32 +1576,58 @@ public final class AppCoordinator: AppCoordinating {
                 "已取消冲突文件拖入操作",
                 "Cancelled conflicting file drop operation"
             )
+            drainPendingHoldToPeekDismissIfEligible()
             return
         }
         executeDropCommit(plan: pending.plan, policy: chosenPolicy)
+        drainPendingHoldToPeekDismissIfEligible()
+    }
+
+    private func launchTrackedUIAction(_ operation: @escaping @MainActor (AppCoordinator) async -> Void) {
+        guard lifecycleState != .shuttingDown else { return }
+        let actionID = UUID()
+        activeBackgroundMutationCount += 1
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if let self {
+                    self.trackedUIActionTasks.removeValue(forKey: actionID)
+                    self.activeBackgroundMutationCount = max(0, self.activeBackgroundMutationCount - 1)
+                }
+            }
+            guard let self, !Task.isCancelled, self.lifecycleState != .shuttingDown else { return }
+            await operation(self)
+        }
+        trackedUIActionTasks[actionID] = task
     }
 
     private func executeDropCommit(plan: DropOperationPlan, policy: ConflictResolutionPolicy) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        launchTrackedUIAction { coordinator in
             do {
-                let committed = try await self.panelController.dragDropCoordinator.commitDrop(
+                let committed = try await coordinator.panelController.dragDropCoordinator.commitDrop(
                     plan: plan,
                     policy: policy
                 )
-                await self.fileIndexEngine.invalidateCache(for: plan.destinationFolder)
+                guard !Task.isCancelled, coordinator.lifecycleState != .shuttingDown else { return }
+                await coordinator.fileIndexEngine.invalidateCache(for: plan.destinationFolder)
+                let sourceParents = Set(plan.sourceURLs.map { $0.standardizedFileURL.deletingLastPathComponent() })
+                if plan.resolvedAction == .move {
+                    for srcParent in sourceParents {
+                        await coordinator.fileIndexEngine.invalidateCache(for: srcParent)
+                    }
+                }
                 for src in plan.sourceURLs {
-                    await self.previewEngine.evictThumbnails(underDirectory: src)
+                    await coordinator.previewEngine.evictThumbnails(underDirectory: src)
                 }
                 let destName = plan.destinationFolder.lastPathComponent
-                self.panelModel.statusBannerMessage = (plan.resolvedAction == .move)
+                coordinator.panelModel.statusBannerMessage = (plan.resolvedAction == .move)
                     ? L10n.tr("已移动 \(committed.count) 个项目至「\(destName)」", "Moved \(committed.count) item(s) into “\(destName)”")
                     : L10n.tr("已复制 \(committed.count) 个项目至「\(destName)」", "Copied \(committed.count) item(s) into “\(destName)”")
-                await self.verifyAndRestoreAllBookmarks()
-                await self.reloadActiveSourceDirectory()
-                await self.reconcileActivePreviewAfterFileChange()
+                guard !Task.isCancelled, coordinator.lifecycleState != .shuttingDown else { return }
+                await coordinator.verifyAndRestoreAllBookmarks()
+                await coordinator.reloadActiveSourceDirectory()
+                await coordinator.reconcileActivePreviewAfterFileChange()
             } catch {
-                self.panelModel.statusBannerMessage = L10n.tr(
+                coordinator.panelModel.statusBannerMessage = L10n.tr(
                     "拖入处理未完成：\(error.localizedDescription)",
                     "Drop operation incomplete: \(error.localizedDescription)"
                 )
@@ -1516,16 +1960,130 @@ public final class AppCoordinator: AppCoordinating {
 
     public func setPanelViewMode(_ mode: PanelViewMode) async {
         panelModel.viewMode = mode
+        if !panelModel.isRecentsModeActive,
+           let activeSourceID = panelModel.activeSource?.id,
+           let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }),
+           let sIdx = snapshot.groups[gIdx].sources.firstIndex(where: { $0.id == activeSourceID })
+        {
+            snapshot.groups[gIdx].sources[sIdx].preferredViewModeOverride = mode
+            panelModel.groups = snapshot.groups
+            await persistSnapshotIfWritable()
+            return
+        }
+
         uiPreferences.panelViewMode = mode
-        if let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroupID }) {
+        if let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }) {
             snapshot.groups[gIdx].preferredViewMode = mode
+            panelModel.groups = snapshot.groups
             await persistSnapshotIfWritable()
         }
     }
 
+    public func setGlobalDefaultPanelViewMode(_ mode: PanelViewMode) async {
+        uiPreferences.panelViewMode = mode
+        if let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }) {
+            snapshot.groups[gIdx].preferredViewMode = mode
+            await persistSnapshotIfWritable()
+        }
+        syncSnapshotToPanelModel()
+    }
+
     public func setThumbnailSizeTier(_ tier: ThumbnailSizeTier) {
         panelModel.thumbnailSizeTier = tier
+        if !panelModel.isRecentsModeActive,
+           let activeSourceID = panelModel.activeSource?.id,
+           let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }),
+           let sIdx = snapshot.groups[gIdx].sources.firstIndex(where: { $0.id == activeSourceID })
+        {
+            snapshot.groups[gIdx].sources[sIdx].preferredThumbnailSizeTierOverride = tier
+            panelModel.groups = snapshot.groups
+            Task { @MainActor [weak self] in
+                await self?.persistSnapshotIfWritable()
+            }
+            return
+        }
         uiPreferences.thumbnailSizeTier = tier
+    }
+
+    public func setGlobalDefaultThumbnailSizeTier(_ tier: ThumbnailSizeTier) {
+        uiPreferences.thumbnailSizeTier = tier
+        applyActiveSourceLayoutPreferencesToPanelModel()
+    }
+
+    public func updateSort(field: SortField, ascending: Bool) async {
+        panelModel.sortField = field
+        panelModel.sortAscending = ascending
+        if !panelModel.isRecentsModeActive,
+           let activeSourceID = panelModel.activeSource?.id,
+           let gIdx = snapshot.groups.firstIndex(where: { $0.id == activeGroup?.id }),
+           let sIdx = snapshot.groups[gIdx].sources.firstIndex(where: { $0.id == activeSourceID })
+        {
+            snapshot.groups[gIdx].sources[sIdx].preferredSortFieldOverride = field
+            snapshot.groups[gIdx].sources[sIdx].preferredSortAscendingOverride = ascending
+            panelModel.groups = snapshot.groups
+            await persistSnapshotIfWritable()
+        } else {
+            uiPreferences.sortField = field
+            uiPreferences.sortAscending = ascending
+        }
+        await reloadActiveSourceDirectory()
+    }
+
+    public func selectFolderSource(sourceID: UUID) async {
+        panelModel.isRecentsModeActive = false
+        panelModel.selectedSourceID = sourceID
+        panelModel.currentSubfolderURL = nil
+        panelModel.clearSelection()
+        applyActiveSourceLayoutPreferencesToPanelModel()
+        await reloadActiveSourceDirectory()
+    }
+
+    public func setFolderSourceLayoutOverride(
+        sourceID: UUID,
+        viewMode: PanelViewMode? = nil,
+        sortField: SortField? = nil,
+        sortAscending: Bool? = nil,
+        thumbnailSizeTier: ThumbnailSizeTier? = nil
+    ) async {
+        for gIdx in snapshot.groups.indices {
+            guard let sIdx = snapshot.groups[gIdx].sources.firstIndex(where: { $0.id == sourceID }) else { continue }
+            if let viewMode {
+                snapshot.groups[gIdx].sources[sIdx].preferredViewModeOverride = viewMode
+            }
+            if let sortField {
+                snapshot.groups[gIdx].sources[sIdx].preferredSortFieldOverride = sortField
+            }
+            if let sortAscending {
+                snapshot.groups[gIdx].sources[sIdx].preferredSortAscendingOverride = sortAscending
+            }
+            if let thumbnailSizeTier {
+                snapshot.groups[gIdx].sources[sIdx].preferredThumbnailSizeTierOverride = thumbnailSizeTier
+            }
+            await persistSnapshotIfWritable()
+            syncSnapshotToPanelModel()
+            if panelModel.activeSource?.id == sourceID {
+                await reloadActiveSourceDirectory()
+            }
+            return
+        }
+    }
+
+    public func clearFolderSourceLayoutOverride(sourceID: UUID) async {
+        for gIdx in snapshot.groups.indices {
+            guard let sIdx = snapshot.groups[gIdx].sources.firstIndex(where: { $0.id == sourceID }) else { continue }
+            let folderName = snapshot.groups[gIdx].sources[sIdx].displayName
+            snapshot.groups[gIdx].sources[sIdx].clearCustomLayoutOverrides()
+            await persistSnapshotIfWritable()
+            syncSnapshotToPanelModel()
+            panelModel.statusBannerMessage = L10n.tr(
+                "已重置「\(folderName)」的独立视图与排序记忆",
+                "Reset custom view & sort memory for “\(folderName)”"
+            )
+            if panelModel.activeSource?.id == sourceID {
+                await reloadActiveSourceDirectory()
+            }
+            return
+        }
     }
 
     public func setFontDensityTier(_ tier: FontDensityTier) {
@@ -1755,6 +2313,1139 @@ public final class AppCoordinator: AppCoordinating {
         return capturedResult
     }
 
+    // MARK: - Phase 4 F-24 / F-26 / F-27 Daily-Driver Product Evolution APIs
+
+    @discardableResult
+    public func setMainHotKey(keyCode: UInt32?, modifiers: UInt32?) async -> Bool {
+        let prevCode = snapshot.triggerConfig.hotKeyCode
+        let prevMods = snapshot.triggerConfig.hotKeyModifiers
+        let wasPreviouslyRegistered = triggerEngine.diagnostics.isHotKeyRegistered
+
+        if let keyCode {
+            let mods = modifiers ?? 0
+            guard CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: keyCode, modifiers: mods) else {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "无效快捷键：请包含 ⌘ / ⌥ / ⌃ 修饰键或使用功能键 F1–F20",
+                    "Invalid hotkey: include ⌘ / ⌥ / ⌃ modifier or use F1–F20"
+                )
+                return false
+            }
+            if let qjCode = snapshot.triggerConfig.quickJumpHotKeyCode,
+               qjCode == keyCode,
+               (snapshot.triggerConfig.quickJumpHotKeyModifiers ?? 0) == mods
+            {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "快捷键冲突：该组合键已分配给 Quick Jump 径向菜单",
+                    "Hotkey conflict: already assigned to Quick Jump radial menu"
+                )
+                return false
+            }
+            snapshot.triggerConfig.hotKeyCode = keyCode
+            snapshot.triggerConfig.hotKeyModifiers = mods
+        } else {
+            snapshot.triggerConfig.hotKeyCode = nil
+            snapshot.triggerConfig.hotKeyModifiers = nil
+        }
+
+        await applyAndPersistTriggerConfig()
+        triggerDiagnostics = triggerEngine.diagnostics
+
+        if keyCode != nil && !triggerDiagnostics.isHotKeyRegistered {
+            if wasPreviouslyRegistered, let prevCode {
+                snapshot.triggerConfig.hotKeyCode = prevCode
+                snapshot.triggerConfig.hotKeyModifiers = prevMods
+                await applyAndPersistTriggerConfig()
+                triggerDiagnostics = triggerEngine.diagnostics
+                panelModel.statusBannerMessage = L10n.tr(
+                    "快捷键被系统或其他应用占用，已自动恢复原快捷键",
+                    "Shortcut is reserved by macOS or another app — restored previous hotkey"
+                )
+            } else {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "快捷键可能与系统或其他应用冲突，当前未能激活",
+                    "Shortcut conflicts with macOS or another app and could not be activated"
+                )
+            }
+            syncDiagnosticsToUI()
+            return false
+        }
+
+        syncDiagnosticsToUI()
+        return true
+    }
+
+    public func resetMainHotKeyToDefault() async {
+        _ = await setMainHotKey(
+            keyCode: TriggerConfig.defaultHotKeyCode,
+            modifiers: TriggerConfig.defaultHotKeyModifiers
+        )
+    }
+
+    public func setHotKeyInteractionMode(_ mode: HotKeyInteractionMode) async {
+        snapshot.triggerConfig.hotKeyInteractionMode = mode
+        currentHotKeyPressOpenedPanel = false
+        pendingHoldToPeekDismissAfterDrag = false
+        await applyAndPersistTriggerConfig()
+    }
+
+    @discardableResult
+    public func setQuickJumpCustomHotKey(keyCode: UInt32?, modifiers: UInt32?) async -> Bool {
+        let prevCode = snapshot.triggerConfig.quickJumpHotKeyCode
+        let prevMods = snapshot.triggerConfig.quickJumpHotKeyModifiers
+        let wasPreviouslyRegistered = triggerEngine.diagnostics.isQuickJumpHotKeyRegistered
+
+        if let keyCode {
+            let mods = modifiers ?? 0
+            guard CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: keyCode, modifiers: mods) else {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "无效快捷键：请包含 ⌘ / ⌥ / ⌃ 修饰键或使用功能键 F1–F20",
+                    "Invalid hotkey: include ⌘ / ⌥ / ⌃ modifier or use F1–F20"
+                )
+                return false
+            }
+            if let mainCode = snapshot.triggerConfig.hotKeyCode,
+               mainCode == keyCode,
+               (snapshot.triggerConfig.hotKeyModifiers ?? 0) == mods
+            {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "快捷键冲突：该组合键已分配给主悬浮面板",
+                    "Hotkey conflict: already assigned to Main Floating Panel"
+                )
+                return false
+            }
+            snapshot.triggerConfig.quickJumpHotKeyCode = keyCode
+            snapshot.triggerConfig.quickJumpHotKeyModifiers = mods
+        } else {
+            snapshot.triggerConfig.quickJumpHotKeyCode = nil
+            snapshot.triggerConfig.quickJumpHotKeyModifiers = nil
+        }
+
+        await applyAndPersistTriggerConfig()
+        triggerDiagnostics = triggerEngine.diagnostics
+
+        if keyCode != nil && !triggerDiagnostics.isQuickJumpHotKeyRegistered {
+            if wasPreviouslyRegistered, let prevCode {
+                snapshot.triggerConfig.quickJumpHotKeyCode = prevCode
+                snapshot.triggerConfig.quickJumpHotKeyModifiers = prevMods
+                await applyAndPersistTriggerConfig()
+                triggerDiagnostics = triggerEngine.diagnostics
+                panelModel.statusBannerMessage = L10n.tr(
+                    "Quick Jump 快捷键冲突，已自动恢复原快捷键",
+                    "Quick Jump shortcut conflict — restored previous hotkey"
+                )
+            }
+            syncDiagnosticsToUI()
+            return false
+        }
+
+        syncDiagnosticsToUI()
+        return true
+    }
+
+    public func resetQuickJumpHotKeyToDefault() async {
+        _ = await setQuickJumpCustomHotKey(
+            keyCode: TriggerConfig.defaultQuickJumpHotKeyCode,
+            modifiers: TriggerConfig.defaultQuickJumpHotKeyModifiers
+        )
+    }
+
+    public func addExcludedAppBundleID(_ bundleID: String) async {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != Bundle.main.bundleIdentifier,
+              trimmed != "com.folderslice.app"
+        else {
+            return
+        }
+        snapshot.triggerConfig.excludedBundleIDs.insert(trimmed)
+        await applyAndPersistTriggerConfig()
+    }
+
+    public func removeExcludedAppBundleID(_ bundleID: String) async {
+        snapshot.triggerConfig.excludedBundleIDs.remove(bundleID)
+        await applyAndPersistTriggerConfig()
+    }
+
+    public func promptAndAddExcludedApplicationBundles() async {
+        let appURLs = permissionsManager.presentApplicationBundleOpenPanel(
+            title: L10n.tr("选择要加入边缘唤醒免打扰名单的应用 (.app)", "Choose Apps to Exclude from Edge Wake (.app)"),
+            prompt: L10n.tr("添加免打扰应用", "Add Excluded App")
+        )
+        var didChange = false
+        for url in appURLs {
+            if let bundleID = Bundle(url: url)?.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !bundleID.isEmpty,
+               bundleID != Bundle.main.bundleIdentifier,
+               bundleID != "com.folderslice.app"
+            {
+                snapshot.triggerConfig.excludedBundleIDs.insert(bundleID)
+                didChange = true
+            }
+        }
+        if didChange {
+            await applyAndPersistTriggerConfig()
+        }
+    }
+
+    public func toggleRecentsMode() async {
+        await setRecentsMode(!panelModel.isRecentsModeActive)
+    }
+
+    public func setRecentsMode(_ active: Bool) async {
+        guard panelModel.isRecentsModeActive != active else { return }
+        panelModel.isRecentsModeActive = active
+        panelModel.selectedNodeID = nil
+        await reloadActiveSourceDirectory()
+    }
+
+    @discardableResult
+    public func copyNodesToFileClipboard(_ nodes: [FileNode]) -> Int {
+        let localURLs = nodes.filter(\.isLocalMaterialized).map(\.url)
+        let count = panelController.dragDropCoordinator.copyFileURLs(localURLs, to: fileClipboardPasteboard)
+        if count > 0 {
+            panelModel.statusBannerMessage = L10n.tr(
+                "已拷贝 \(count) 个项目至剪贴板（可跨应用粘贴或按 ⌘V / ⌥⌘V）",
+                "Copied \(count) item(s) to clipboard (⌘V to paste · ⌥⌘V to move)"
+            )
+        }
+        return count
+    }
+
+    public func canPasteFilesFromClipboard() -> Bool {
+        !panelController.dragDropCoordinator.readFileURLs(from: fileClipboardPasteboard).isEmpty
+    }
+
+    @discardableResult
+    public func pasteFilesFromClipboard(moveInsteadOfCopy: Bool) -> Bool {
+        guard !panelModel.isRecentsModeActive,
+              let source = panelModel.activeSource,
+              panelModel.brokenSourceReasons[source.id] == nil,
+              let destURL = panelModel.activeBrowseDirectoryURL?.standardizedFileURL
+        else {
+            if panelModel.isRecentsModeActive {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "请先退出「最近」聚合视图进入具体目标目录后再粘贴",
+                    "Exit Recents view into a specific destination folder before pasting"
+                )
+            }
+            return false
+        }
+
+        let urls = panelController.dragDropCoordinator.readFileURLs(from: fileClipboardPasteboard)
+        if urls.isEmpty {
+            // Phase 5 F-30: 当剪贴板不含本地实体文件 URL 且用户按下 ⌘V（非移动）时，若剪贴板内有截图或复制的内存图片，自动一键离线落盘！
+            if !moveInsteadOfCopy,
+               case .inMemoryImage = panelController.dragDropCoordinator.inspectClipboard(from: fileClipboardPasteboard)
+            {
+                let targetFormat = uiPreferences.scratchpadImageFormat
+                launchTrackedUIAction { coordinator in
+                    _ = await coordinator.materializeClipboardImage(format: targetFormat)
+                }
+                return true
+            }
+            return false
+        }
+
+        // 同目录内 ⌘C -> ⌘V 粘贴副本（对齐 macOS Finder 习惯：直接原地生成不重名副本）
+        let allImmediateChildren = urls.allSatisfy {
+            $0.standardizedFileURL.deletingLastPathComponent().standardizedFileURL == destURL
+        }
+        if allImmediateChildren {
+            if moveInsteadOfCopy {
+                panelModel.statusBannerMessage = L10n.tr("项目已位于当前目录中", "Items are already in this folder")
+                return false
+            }
+            let stubNodes = urls.map { Self.buildLightweightNode(for: $0) }
+            launchTrackedUIAction { coordinator in
+                _ = await coordinator.duplicateNodesInPlace(stubNodes)
+            }
+            return true
+        }
+
+        let modifiers: NSEvent.ModifierFlags = moveInsteadOfCopy ? [.command] : [.option]
+        let accepted = handleInboundDrop(urls: urls, into: destURL, modifiers: modifiers)
+        if !accepted && panelModel.statusBannerMessage == nil {
+            panelModel.statusBannerMessage = L10n.tr(
+                "无法将文件夹粘贴或移动到其自身或子目录中",
+                "Cannot paste or move a folder into itself or its subfolder"
+            )
+        }
+        return accepted
+    }
+
+    @discardableResult
+    public func duplicateNodesInPlace(_ nodes: [FileNode]) async -> [URL] {
+        let localURLs = nodes.filter(\.isLocalMaterialized).map(\.url)
+        guard !localURLs.isEmpty else { return [] }
+        do {
+            let created = try await panelController.dragDropCoordinator.duplicateItemsAsync(at: localURLs)
+            let parentDirs = Set(created.map { $0.deletingLastPathComponent().standardizedFileURL })
+            for dir in parentDirs {
+                await fileIndexEngine.invalidateCache(for: dir)
+            }
+            await reloadActiveSourceDirectory()
+            if !created.isEmpty {
+                let ids = Set(created.map(\.path))
+                panelModel.selectedNodeIDs = ids
+                panelModel.selectedNodeID = created.first?.path
+                panelModel.statusBannerMessage = (created.count == 1)
+                    ? L10n.tr("已创建副本「\(created[0].lastPathComponent)」", "Duplicated “\(created[0].lastPathComponent)”")
+                    : L10n.tr("已创建 \(created.count) 个项目的副本", "Duplicated \(created.count) items")
+            }
+            return created
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr(
+                "创建副本失败：目标目录不可写",
+                "Failed to duplicate item(s): directory is not writable"
+            )
+            return []
+        }
+    }
+
+    public func toggleFinderTagColor(_ color: FinderTagColor, on nodes: [FileNode]) async {
+        let localURLs = nodes.filter(\.isLocalMaterialized).map(\.url)
+        guard !localURLs.isEmpty else { return }
+        do {
+            let didAdd = try panelController.dragDropCoordinator.toggleFinderTagColor(color, on: localURLs)
+            refreshResolvedPinnedNodes(matching: localURLs)
+            let parentDirs = Set(localURLs.map { $0.deletingLastPathComponent().standardizedFileURL })
+            for dir in parentDirs {
+                await fileIndexEngine.invalidateCache(for: dir)
+            }
+            await reloadActiveSourceDirectory()
+            panelModel.statusBannerMessage = didAdd
+                ? L10n.tr("已标记 Finder 标签「\(color.displayName)」", "Applied Finder tag “\(color.displayName)”")
+                : L10n.tr("已移除 Finder 标签「\(color.displayName)」", "Removed Finder tag “\(color.displayName)”")
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr("更新 Finder 标签失败", "Failed to update Finder tag")
+        }
+    }
+
+    public func clearFinderTagColors(on nodes: [FileNode]) async {
+        let localURLs = nodes.filter(\.isLocalMaterialized).map(\.url)
+        guard !localURLs.isEmpty else { return }
+        do {
+            try panelController.dragDropCoordinator.clearFinderTagColors(on: localURLs)
+            refreshResolvedPinnedNodes(matching: localURLs)
+            let parentDirs = Set(localURLs.map { $0.deletingLastPathComponent().standardizedFileURL })
+            for dir in parentDirs {
+                await fileIndexEngine.invalidateCache(for: dir)
+            }
+            await reloadActiveSourceDirectory()
+            panelModel.statusBannerMessage = L10n.tr("已清除颜色标签", "Cleared Finder color tags")
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr("清除 Finder 标签失败", "Failed to clear Finder color tags")
+        }
+    }
+
+    private func refreshResolvedPinnedNodes(matching mutatedURLs: [URL]) {
+        let standardizedSet = Set(mutatedURLs.map { $0.standardizedFileURL.path })
+        guard !standardizedSet.isEmpty else { return }
+        for (pinID, existingNode) in Array(panelModel.resolvedPinnedNodes) {
+            let stdPath = existingNode.url.standardizedFileURL.path
+            if standardizedSet.contains(stdPath) {
+                panelModel.resolvedPinnedNodes[pinID] = Self.buildLightweightNode(for: existingNode.url)
+            }
+        }
+    }
+
+    public func openNode(_ node: FileNode, withApplicationAt appURL: URL) {
+        let config = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open([node.url], withApplicationAt: appURL, configuration: config)
+    }
+
+    // MARK: - Phase 5 F-28 / F-30 / F-31: Workspace Profile Import/Export, Clipboard Scratchpad & System Services / URL Scheme
+
+    public func setScratchpadDefaultImageFormat(_ format: ScratchpadImageFormat) {
+        uiPreferences.scratchpadImageFormat = format
+        panelModel.scratchpadDefaultImageFormat = format
+    }
+
+    public func inspectClipboardScratchpad(from pasteboard: NSPasteboard? = nil) -> ClipboardScratchpadInspection {
+        panelController.dragDropCoordinator.inspectClipboard(from: pasteboard ?? fileClipboardPasteboard)
+    }
+
+    public func inspectClipboardCompanionTextCount(from pasteboard: NSPasteboard? = nil) -> Int? {
+        panelController.dragDropCoordinator.extractCompanionTextCharacterCount(from: pasteboard ?? fileClipboardPasteboard)
+    }
+
+    @discardableResult
+    public func materializeClipboardImage(
+        format: ScratchpadImageFormat? = nil,
+        customBaseFileName: String? = nil,
+        from pasteboard: NSPasteboard? = nil
+    ) async -> URL? {
+        guard let rawImageData = panelController.dragDropCoordinator.extractInMemoryImageData(
+            from: pasteboard ?? fileClipboardPasteboard
+        ) else {
+            if panelModel.isRecentsModeActive {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "请先退出「最近」聚合视图进入具体目标目录后再落盘剪贴板图片",
+                    "Exit Recents view into a specific folder before saving clipboard image"
+                )
+            } else {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "剪贴板中未检测到可落盘的内存图片",
+                    "No in-memory image found on clipboard"
+                )
+            }
+            return nil
+        }
+        return await materializeClipboardImageData(
+            rawImageData,
+            format: format,
+            customBaseFileName: customBaseFileName
+        )
+    }
+
+    @discardableResult
+    public func materializeClipboardImageData(
+        _ rawImageData: Data,
+        format: ScratchpadImageFormat? = nil,
+        customBaseFileName: String? = nil
+    ) async -> URL? {
+        guard !panelModel.isRecentsModeActive,
+              let source = panelModel.activeSource,
+              panelModel.brokenSourceReasons[source.id] == nil,
+              let destURL = panelModel.activeBrowseDirectoryURL?.standardizedFileURL
+        else {
+            if panelModel.isRecentsModeActive {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "请先退出「最近」聚合视图进入具体目标目录后再落盘剪贴板图片",
+                    "Exit Recents view into a specific folder before saving clipboard image"
+                )
+            }
+            return nil
+        }
+
+        let chosenFormat = format ?? uiPreferences.scratchpadImageFormat
+        let exportFormat: ExportImageFormat
+        let quality: Double
+        switch chosenFormat {
+        case .png:
+            exportFormat = .png
+            quality = 1.0
+        case .webp:
+            exportFormat = .webp
+            quality = 0.85
+        case .jpeg:
+            exportFormat = .jpeg
+            quality = 0.88
+        }
+
+        let baseName = customBaseFileName ?? Self.makeTimestampedScratchpadStem(prefix: "Clipboard")
+        let executor = self.creatorToolsExecutor
+        do {
+            let res = try await executor.execute(
+                .materializeImageData(
+                    imageData: rawImageData,
+                    destinationDirectory: destURL,
+                    baseFileName: baseName,
+                    format: exportFormat,
+                    quality: quality
+                ),
+                progress: { _ in }
+            )
+            guard let createdURL = res.producedURLs.first?.standardizedFileURL else {
+                return nil
+            }
+            await fileIndexEngine.invalidateCache(for: destURL)
+            await reloadActiveSourceDirectory()
+            panelModel.selectSingle(createdURL.path)
+            panelModel.statusBannerMessage = L10n.tr(
+                "已将剪贴板图片保存为「\(createdURL.lastPathComponent)」(\(res.durationMilliseconds)ms)",
+                "Saved clipboard image as “\(createdURL.lastPathComponent)” (\(res.durationMilliseconds)ms)"
+            )
+            syncDiagnosticsToUI()
+            return createdURL
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr(
+                "剪贴板图片落盘失败：\(error.localizedDescription)",
+                "Failed to save clipboard image: \(error.localizedDescription)"
+            )
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func materializeClipboardText(
+        format: ScratchpadTextFormat = .markdown,
+        customBaseFileName: String? = nil,
+        from pasteboard: NSPasteboard? = nil
+    ) async -> URL? {
+        guard let text = panelController.dragDropCoordinator.extractInMemoryText(
+            from: pasteboard ?? fileClipboardPasteboard
+        ) else {
+            if panelModel.isRecentsModeActive {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "请先退出「最近」聚合视图进入具体目标目录后再保存剪贴板文本",
+                    "Exit Recents view into a specific folder before saving clipboard text"
+                )
+            } else {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "剪贴板中未检测到可保存的文本内容",
+                    "No plain text found on clipboard"
+                )
+            }
+            return nil
+        }
+        return await materializeClipboardTextContent(
+            text,
+            format: format,
+            customBaseFileName: customBaseFileName
+        )
+    }
+
+    @discardableResult
+    public func materializeClipboardTextContent(
+        _ text: String,
+        format: ScratchpadTextFormat = .markdown,
+        customBaseFileName: String? = nil
+    ) async -> URL? {
+        guard !panelModel.isRecentsModeActive,
+              let source = panelModel.activeSource,
+              panelModel.brokenSourceReasons[source.id] == nil,
+              let destURL = panelModel.activeBrowseDirectoryURL?.standardizedFileURL
+        else {
+            if panelModel.isRecentsModeActive {
+                panelModel.statusBannerMessage = L10n.tr(
+                    "请先退出「最近」聚合视图进入具体目标目录后再保存剪贴板文本",
+                    "Exit Recents view into a specific folder before saving clipboard text"
+                )
+            }
+            return nil
+        }
+
+        let baseName = customBaseFileName ?? Self.makeTimestampedScratchpadStem(prefix: "Clipboard_Note")
+        do {
+            let createdURL = try await panelController.dragDropCoordinator.writeTextScratchpadFileAsync(
+                text: text,
+                to: destURL,
+                baseFileName: baseName,
+                fileExtension: format.fileExtension
+            )
+            await fileIndexEngine.invalidateCache(for: destURL)
+            await reloadActiveSourceDirectory()
+            panelModel.selectSingle(createdURL.path)
+            panelModel.statusBannerMessage = L10n.tr(
+                "已将剪贴板文本保存为「\(createdURL.lastPathComponent)」",
+                "Saved clipboard text as “\(createdURL.lastPathComponent)”"
+            )
+            return createdURL
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr(
+                "剪贴板文本保存失败：目标目录不可写",
+                "Failed to save clipboard text: destination folder is not writable"
+            )
+            return nil
+        }
+    }
+
+    private static func makeTimestampedScratchpadStem(prefix: String, now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        return "\(prefix)_\(formatter.string(from: now))"
+    }
+
+    /// 导出脱敏跨设备工作台配置方案 JSON（彻底剥离二进制 `bookmarkData`，将用户目录路径转换为 `~/...` 提示路径）。
+    public func exportSanitizedWorkspaceProfileData(
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+    ) throws -> Data {
+        let resolvedSourcePaths = panelModel.resolvedSourceURLs.mapValues { $0.standardizedFileURL.path }
+        let resolvedPinnedPaths = panelModel.resolvedPinnedNodes.mapValues { $0.url.standardizedFileURL.path }
+        let rawVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.3.0"
+        let profile = SanitizedWorkspaceProfile.fromSnapshot(
+            snapshot,
+            resolvedSourcePaths: resolvedSourcePaths,
+            resolvedPinnedPaths: resolvedPinnedPaths,
+            appMarketingVersion: rawVersion,
+            homeDirectoryPath: homeDirectoryPath
+        )
+        return try profile.encodePrettyJSON()
+    }
+
+    /// 导入脱敏工作台配置方案（支持 `.merge` 合并追加与 `.replace` 全量替换；自动重绑本机存在且可签发书签的目录，缺失或沙盒待授权项自动标记为待一键重定位状态）。
+    @discardableResult
+    public func importSanitizedWorkspaceProfile(
+        from data: Data,
+        mode: WorkspaceProfileImportMode,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+    ) async throws -> WorkspaceProfileImportSummary {
+        if isReadOnlyFutureSchemaMode {
+            throw StorageError.unsupportedFutureSchema(
+                found: snapshot.schemaVersion,
+                supported: AppStorageSnapshot.currentSchemaVersion
+            )
+        }
+
+        let profile = try SanitizedWorkspaceProfile.decode(from: data)
+        var autoBoundSources = 0
+        var pendingRelinkSources = 0
+        var autoBoundPins = 0
+        var pendingRelinkPins = 0
+        var newlyWatchedURLs: [URL] = []
+
+        let wasActiveGroupCompletelyEmpty: Bool = {
+            guard mode == .merge, let currentActive = activeGroup else { return false }
+            return currentActive.sources.isEmpty && currentActive.pinnedItems.isEmpty
+        }()
+
+        if mode == .replace {
+            panelController.previewHostController.closePreview()
+            await fileIndexEngine.stopAllWatching()
+            permissionsManager.stopAllSecurityScopes()
+            panelModel.resolvedSourceURLs.removeAll()
+            panelModel.brokenSourceReasons.removeAll()
+            panelModel.resolvedPinnedNodes.removeAll()
+            panelModel.brokenPinnedReasons.removeAll()
+            panelModel.currentSubfolderURL = nil
+            panelModel.renamingNodeID = nil
+            panelModel.renameDraftText = ""
+            panelModel.pendingDropConflict = nil
+            panelModel.clearSelection()
+            panelModel.isRecentsModeActive = false
+        }
+
+        let existingGroupIDs: Set<UUID> = (mode == .merge)
+            ? Set(snapshot.groups.map(\.id))
+            : []
+        var occupiedMultiSlotIndices: [ScreenEdge: Set<Int>] = [:]
+        if mode == .merge {
+            for grp in snapshot.groups {
+                if case .multiSlot(let edge) = grp.preferredDockMode {
+                    occupiedMultiSlotIndices[edge, default: []].insert(max(0, grp.multiSlotIndex))
+                }
+            }
+        }
+        var remappedGroupIDs: [UUID: UUID] = [:]
+        var builtGroups: [FolderGroup] = []
+        var usedGroupIDs = existingGroupIDs
+
+        for (offset, sanitizedGroup) in profile.groups.enumerated() {
+            let finalGroupID: UUID
+            if usedGroupIDs.contains(sanitizedGroup.id) {
+                finalGroupID = UUID()
+            } else {
+                finalGroupID = sanitizedGroup.id
+            }
+            usedGroupIDs.insert(finalGroupID)
+            remappedGroupIDs[sanitizedGroup.id] = finalGroupID
+
+            var builtSources: [FolderSource] = []
+            for srcProfile in sanitizedGroup.sources {
+                let expandedPath = WorkspaceProfilePortablePath.expandTildePath(
+                    srcProfile.portablePathHint,
+                    homeDirectoryPath: homeDirectoryPath
+                )
+                let expandedURL = URL(fileURLWithPath: expandedPath).standardizedFileURL
+                let srcID = UUID()
+
+                var isDir: ObjCBool = false
+                let existsAsPlainDir: Bool = {
+                    guard FileManager.default.fileExists(atPath: expandedURL.path, isDirectory: &isDir),
+                          isDir.boolValue
+                    else { return false }
+                    let isPkg = FileIndexEngine.isKnownPackageExtension(expandedURL.pathExtension)
+                        || ((try? expandedURL.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                    return !isPkg
+                }()
+
+                if existsAsPlainDir,
+                   let liveBookmarkData = try? permissionsManager.createBookmark(for: expandedURL)
+                {
+                    _ = permissionsManager.beginAccessingSecurityScope(for: expandedURL)
+                    let record = BookmarkRecord(
+                        bookmarkData: liveBookmarkData,
+                        lastKnownPath: expandedURL.path,
+                        lastVerifiedAt: Date(),
+                        isStale: false
+                    )
+                    let folderSource = FolderSource(
+                        id: srcID,
+                        displayName: srcProfile.displayName.isEmpty ? expandedURL.lastPathComponent : srcProfile.displayName,
+                        bookmark: record,
+                        isDefaultExpanded: srcProfile.isDefaultExpanded,
+                        excludedPatterns: srcProfile.excludedPatterns,
+                        preferredViewModeOverride: srcProfile.preferredViewModeOverride,
+                        preferredSortFieldOverride: srcProfile.preferredSortFieldOverride,
+                        preferredSortAscendingOverride: srcProfile.preferredSortAscendingOverride,
+                        preferredThumbnailSizeTierOverride: srcProfile.preferredThumbnailSizeTierOverride
+                    )
+                    builtSources.append(folderSource)
+                    panelModel.resolvedSourceURLs[srcID] = expandedURL
+                    panelModel.brokenSourceReasons.removeValue(forKey: srcID)
+                    newlyWatchedURLs.append(expandedURL)
+                    autoBoundSources += 1
+                } else {
+                    let record = BookmarkRecord(
+                        bookmarkData: Data(),
+                        lastKnownPath: expandedURL.path,
+                        lastVerifiedAt: Date(),
+                        isStale: true
+                    )
+                    let folderSource = FolderSource(
+                        id: srcID,
+                        displayName: srcProfile.displayName.isEmpty ? expandedURL.lastPathComponent : srcProfile.displayName,
+                        bookmark: record,
+                        isDefaultExpanded: srcProfile.isDefaultExpanded,
+                        excludedPatterns: srcProfile.excludedPatterns,
+                        preferredViewModeOverride: srcProfile.preferredViewModeOverride,
+                        preferredSortFieldOverride: srcProfile.preferredSortFieldOverride,
+                        preferredSortAscendingOverride: srcProfile.preferredSortAscendingOverride,
+                        preferredThumbnailSizeTierOverride: srcProfile.preferredThumbnailSizeTierOverride
+                    )
+                    builtSources.append(folderSource)
+                    panelModel.brokenSourceReasons[srcID] = L10n.tr(
+                        "从配置方案导入，请点击「重新定位」授权目录",
+                        "Imported from profile — click Relocate to authorize folder"
+                    )
+                    pendingRelinkSources += 1
+                }
+            }
+
+            var builtPins: [PinnedItem] = []
+            for (pinOffset, pinProfile) in sanitizedGroup.pinnedItems.enumerated() {
+                let expandedPath = WorkspaceProfilePortablePath.expandTildePath(
+                    pinProfile.portablePathHint,
+                    homeDirectoryPath: homeDirectoryPath
+                )
+                let expandedURL = URL(fileURLWithPath: expandedPath).standardizedFileURL
+                let pinID = UUID()
+
+                if FileManager.default.fileExists(atPath: expandedURL.path),
+                   let liveBookmarkData = try? permissionsManager.createBookmark(for: expandedURL)
+                {
+                    _ = permissionsManager.beginAccessingSecurityScope(for: expandedURL)
+                    let record = BookmarkRecord(
+                        bookmarkData: liveBookmarkData,
+                        lastKnownPath: expandedURL.path,
+                        lastVerifiedAt: Date(),
+                        isStale: false
+                    )
+                    let node = Self.buildLightweightNode(for: expandedURL)
+                    let pinned = PinnedItem(
+                        id: pinID,
+                        groupID: finalGroupID,
+                        bookmark: record,
+                        customLabel: pinProfile.customLabel ?? node.name,
+                        sortOrder: pinOffset
+                    )
+                    builtPins.append(pinned)
+                    panelModel.resolvedPinnedNodes[pinID] = node
+                    panelModel.brokenPinnedReasons.removeValue(forKey: pinID)
+                    autoBoundPins += 1
+                } else {
+                    let record = BookmarkRecord(
+                        bookmarkData: Data(),
+                        lastKnownPath: expandedURL.path,
+                        lastVerifiedAt: Date(),
+                        isStale: true
+                    )
+                    let fallbackLabel = pinProfile.customLabel
+                        ?? (expandedURL.lastPathComponent.isEmpty ? pinProfile.portablePathHint : expandedURL.lastPathComponent)
+                    let pinned = PinnedItem(
+                        id: pinID,
+                        groupID: finalGroupID,
+                        bookmark: record,
+                        customLabel: fallbackLabel,
+                        sortOrder: pinOffset
+                    )
+                    builtPins.append(pinned)
+                    panelModel.brokenPinnedReasons[pinID] = L10n.tr(
+                        "从配置方案导入，请点击重新定位原文件",
+                        "Imported from profile — click to relocate item"
+                    )
+                    pendingRelinkPins += 1
+                }
+            }
+
+            let baseSortOrder = (mode == .merge) ? (snapshot.groups.count + offset) : offset
+            let safeSymbol = sanitizedGroup.symbolName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "folder.fill"
+                : sanitizedGroup.symbolName
+            let safeName = sanitizedGroup.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? L10n.tr("导入分组 \(offset + 1)", "Imported Group \(offset + 1)")
+                : sanitizedGroup.name
+
+            var effectiveMultiSlotIndex = max(0, sanitizedGroup.multiSlotIndex)
+            if case .multiSlot(let edge) = sanitizedGroup.preferredDockMode {
+                while occupiedMultiSlotIndices[edge, default: []].contains(effectiveMultiSlotIndex) {
+                    effectiveMultiSlotIndex += 1
+                }
+                occupiedMultiSlotIndices[edge, default: []].insert(effectiveMultiSlotIndex)
+            }
+
+            builtGroups.append(
+                FolderGroup(
+                    id: finalGroupID,
+                    name: safeName,
+                    symbolName: safeSymbol,
+                    sortOrder: baseSortOrder,
+                    sources: builtSources,
+                    pinnedItems: builtPins,
+                    preferredViewMode: sanitizedGroup.preferredViewMode,
+                    preferredDockMode: sanitizedGroup.preferredDockMode,
+                    multiSlotIndex: effectiveMultiSlotIndex
+                )
+            )
+        }
+
+        if mode == .replace {
+            snapshot.groups = builtGroups.isEmpty ? AppStorageSnapshot.makeDefault().groups : builtGroups
+            var sanitizedTrigger = Self.sanitizeImportedTriggerConfig(profile.triggerConfig)
+            sanitizedTrigger.excludedBundleIDs.remove("com.folderslice.app")
+            if let selfBid = Bundle.main.bundleIdentifier {
+                sanitizedTrigger.excludedBundleIDs.remove(selfBid)
+            }
+            snapshot.triggerConfig = sanitizedTrigger
+            snapshot.conflictPolicy = profile.conflictPolicy
+            snapshot.appContextRules = []
+        } else {
+            snapshot.groups.append(contentsOf: builtGroups)
+            for idx in snapshot.groups.indices {
+                snapshot.groups[idx].sortOrder = idx
+            }
+            for bid in profile.triggerConfig.excludedBundleIDs
+                where !bid.isEmpty && bid != "com.folderslice.app" && bid != Bundle.main.bundleIdentifier
+            {
+                snapshot.triggerConfig.excludedBundleIDs.insert(bid)
+            }
+        }
+
+        let allValidGroupIDs = Set(snapshot.groups.map(\.id))
+        let rulesCountBeforeImport = snapshot.appContextRules.count
+        for rawRule in profile.appContextRules {
+            let cleanBid = rawRule.targetBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanBid.isEmpty,
+                  cleanBid != "com.folderslice.app",
+                  cleanBid != Bundle.main.bundleIdentifier
+            else { continue }
+            let mappedGroupID = remappedGroupIDs[rawRule.targetGroupID] ?? rawRule.targetGroupID
+            guard allValidGroupIDs.contains(mappedGroupID) else { continue }
+
+            if let existingIdx = snapshot.appContextRules.firstIndex(where: { $0.targetBundleID == cleanBid }) {
+                if mode == .replace {
+                    snapshot.appContextRules[existingIdx] = AppContextRule(
+                        targetBundleID: cleanBid,
+                        targetAppName: rawRule.targetAppName.isEmpty ? cleanBid : rawRule.targetAppName,
+                        targetGroupID: mappedGroupID,
+                        isEnabled: rawRule.isEnabled,
+                        priority: rawRule.priority
+                    )
+                }
+            } else {
+                snapshot.appContextRules.append(
+                    AppContextRule(
+                        targetBundleID: cleanBid,
+                        targetAppName: rawRule.targetAppName.isEmpty ? cleanBid : rawRule.targetAppName,
+                        targetGroupID: mappedGroupID,
+                        isEnabled: rawRule.isEnabled,
+                        priority: rawRule.priority
+                    )
+                )
+            }
+        }
+        let importedRulesCount = max(0, snapshot.appContextRules.count - rulesCountBeforeImport)
+
+        if mode == .replace || activeGroupID == nil || !allValidGroupIDs.contains(activeGroupID!) {
+            activeGroupID = snapshot.groups.first?.id
+            uiPreferences.selectedGroupID = activeGroupID
+            panelModel.selectedSourceID = activeGroup?.sources.first?.id
+        } else if wasActiveGroupCompletelyEmpty,
+                  let firstPopulatedImported = builtGroups.first(where: { !$0.sources.isEmpty || !$0.pinnedItems.isEmpty })
+        {
+            activeGroupID = firstPopulatedImported.id
+            uiPreferences.selectedGroupID = activeGroupID
+            panelModel.selectedSourceID = firstPopulatedImported.sources.first?.id
+        }
+
+        panelController.autoHideDelayMilliseconds = snapshot.triggerConfig.autoHideDelayMilliseconds
+        await triggerEngine.applyConfig(snapshot.triggerConfig)
+        triggerDiagnostics = triggerEngine.diagnostics
+        await persistSnapshotIfWritable()
+
+        if !newlyWatchedURLs.isEmpty {
+            await fileIndexEngine.startWatching(urls: newlyWatchedURLs)
+        }
+
+        syncSnapshotToPanelModel()
+        panelController.syncMultiSlotHandles()
+        syncDiagnosticsToUI()
+        await reloadActiveSourceDirectory()
+        await refreshMaintenanceMetrics()
+
+        let summary = WorkspaceProfileImportSummary(
+            importedGroupCount: builtGroups.count,
+            autoBoundSourceCount: autoBoundSources,
+            pendingRelinkSourceCount: pendingRelinkSources,
+            autoBoundPinCount: autoBoundPins,
+            pendingRelinkPinCount: pendingRelinkPins,
+            importedRuleCount: importedRulesCount
+        )
+        panelModel.statusBannerMessage = L10n.tr(
+            "已导入 \(summary.importedGroupCount) 个分组（自动绑定 \(summary.autoBoundSourceCount) 个目录，\(summary.pendingRelinkSourceCount) 个待重定位）",
+            "Imported \(summary.importedGroupCount) group(s) (\(summary.autoBoundSourceCount) auto-bound, \(summary.pendingRelinkSourceCount) pending relocate)"
+        )
+        return summary
+    }
+
+    private static func sanitizeImportedTriggerConfig(_ raw: TriggerConfig) -> TriggerConfig {
+        var cfg = raw
+        if let mainCode = cfg.hotKeyCode {
+            let mods = cfg.hotKeyModifiers ?? 0
+            if !CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: mainCode, modifiers: mods) {
+                cfg.hotKeyCode = TriggerConfig.defaultHotKeyCode
+                cfg.hotKeyModifiers = TriggerConfig.defaultHotKeyModifiers
+            }
+        }
+        if let qjCode = cfg.quickJumpHotKeyCode {
+            let qjMods = cfg.quickJumpHotKeyModifiers ?? 0
+            if !CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: qjCode, modifiers: qjMods)
+                || (cfg.hotKeyCode == qjCode && (cfg.hotKeyModifiers ?? 0) == qjMods)
+            {
+                cfg.quickJumpHotKeyCode = nil
+                cfg.quickJumpHotKeyModifiers = nil
+            }
+        }
+        return cfg
+    }
+
+    public func promptExportWorkspaceProfile() {
+        let savePanel = NSSavePanel()
+        savePanel.title = L10n.tr("导出脱敏工作台配置方案", "Export Sanitized Workspace Profile")
+        savePanel.prompt = L10n.tr("导出方案", "Export")
+        savePanel.nameFieldStringValue = "FolderSlice-Workspace-Profile.json"
+        savePanel.allowedContentTypes = [.json]
+        savePanel.canCreateDirectories = true
+        guard savePanel.runModal() == .OK, let targetURL = savePanel.url else { return }
+        do {
+            let jsonData = try exportSanitizedWorkspaceProfileData()
+            try jsonData.write(to: targetURL, options: .atomic)
+            panelModel.statusBannerMessage = L10n.tr(
+                "已导出脱敏配置方案「\(targetURL.lastPathComponent)」",
+                "Exported sanitized workspace profile “\(targetURL.lastPathComponent)”"
+            )
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr(
+                "导出配置方案失败：\(error.localizedDescription)",
+                "Failed to export workspace profile: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    public func promptImportWorkspaceProfile(mode: WorkspaceProfileImportMode) async {
+        let openPanel = NSOpenPanel()
+        openPanel.title = L10n.tr("导入工作台配置方案 (.json)", "Import Workspace Profile (.json)")
+        openPanel.prompt = mode.displayName
+        openPanel.canChooseFiles = true
+        openPanel.canChooseDirectories = false
+        openPanel.allowsMultipleSelection = false
+        openPanel.allowedContentTypes = [.json]
+        guard openPanel.runModal() == .OK, let sourceURL = openPanel.url else { return }
+        do {
+            let rawData = try Data(contentsOf: sourceURL)
+            _ = try await importSanitizedWorkspaceProfile(from: rawData, mode: mode)
+        } catch {
+            panelModel.statusBannerMessage = L10n.tr(
+                "导入配置方案失败：文件格式不兼容或已损坏",
+                "Failed to import workspace profile: incompatible or corrupted JSON"
+            )
+        }
+    }
+
+    // MARK: - Phase 5 F-31: URL Scheme (`folderslice://`) & System Services Execution
+
+    @discardableResult
+    public func handleIncomingURLs(_ urls: [URL]) async -> Int {
+        var handled = 0
+        for url in urls {
+            if let cmd = FolderSliceURLCommand.parse(url),
+               await handleURLCommand(cmd)
+            {
+                handled += 1
+            }
+        }
+        return handled
+    }
+
+    @discardableResult
+    public func handleURLCommand(_ command: FolderSliceURLCommand) async -> Bool {
+        switch command {
+        case .toggle:
+            await togglePanelFromStatusBar()
+            return true
+
+        case .show:
+            if !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return true
+
+        case .hide:
+            if panelController.isVisible {
+                panelController.hidePanel(animated: true)
+                reconcileLifecycleState()
+                syncDiagnosticsToUI()
+            }
+            return true
+
+        case .recents:
+            await setRecentsMode(true)
+            if !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return true
+
+        case .switchGroupByName(let targetName):
+            let normalized = targetName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let matched = snapshot.groups.first(where: { $0.name.lowercased() == normalized })
+                ?? snapshot.groups.first(where: { $0.name.lowercased().contains(normalized) })
+            else {
+                return false
+            }
+            await switchActiveGroup(to: matched.id, reason: .userManualSelect)
+            if !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return true
+
+        case .switchGroupByIndex(let oneBasedIndex):
+            let idx = oneBasedIndex - 1
+            guard snapshot.groups.indices.contains(idx) else { return false }
+            await switchActiveGroup(to: snapshot.groups[idx].id, reason: .userManualSelect)
+            if !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return true
+
+        case .pinPaths(let rawPaths):
+            let fileURLs = rawPaths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            let added = await pinURLs(fileURLs)
+            if added > 0 && !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return added > 0
+
+        case .bindFolders(let rawPaths):
+            let folderURLs = rawPaths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            let bound = await bindDroppedFolderURLs(
+                folderURLs,
+                allowOpenPanelFallbackOnBookmarkFailure: true
+            )
+            if bound > 0 && !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return bound > 0
+
+        case .materializeClipboard:
+            switch inspectClipboardScratchpad() {
+            case .inMemoryImage:
+                let created = await materializeClipboardImage()
+                if created != nil && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return created != nil
+            case .inMemoryText:
+                let created = await materializeClipboardText(format: .markdown)
+                if created != nil && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return created != nil
+            case .copiedFiles:
+                let ok = pasteFilesFromClipboard(moveInsteadOfCopy: false)
+                if ok && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return ok
+            case .empty:
+                return false
+            }
+        }
+    }
+
+    /// 同步从 `NSServices` 剪贴板提取快照并排队或执行（绝不跨 `await` 改写 `self.fileClipboardPasteboard`，且在冷启动 `bootstrap()` 完成前自动缓冲保护既有 `config.v1.json`）。
+    public func enqueueOrDispatchSystemServicePayload(
+        _ payload: ExtractedSystemServicePayload,
+        action: SystemServiceActionKind
+    ) {
+        if lifecycleState == .launching {
+            pendingPreBootstrapServiceRequests.append((action: action, payload: payload))
+            return
+        }
+        launchTrackedUIAction { coordinator in
+            _ = await coordinator.handleExtractedSystemServicePayload(payload, action: action)
+        }
+    }
+
+    @discardableResult
+    public func handleSystemServicePasteboard(
+        _ pasteboard: NSPasteboard,
+        action: SystemServiceActionKind
+    ) async -> Bool {
+        let requiresFiles = (action == .pinItems || action == .bindFolders)
+        guard let payload = panelController.dragDropCoordinator.extractSystemServicePayload(
+            from: pasteboard,
+            requiresFileURLs: requiresFiles
+        ) else {
+            return false
+        }
+        if lifecycleState == .launching {
+            pendingPreBootstrapServiceRequests.append((action: action, payload: payload))
+            return true
+        }
+        return await handleExtractedSystemServicePayload(payload, action: action)
+    }
+
+    @discardableResult
+    public func handleExtractedSystemServicePayload(
+        _ payload: ExtractedSystemServicePayload,
+        action: SystemServiceActionKind
+    ) async -> Bool {
+        switch action {
+        case .pinItems:
+            guard case .fileURLs(let urls) = payload, !urls.isEmpty else { return false }
+            let added = await pinURLs(urls)
+            if added > 0 && !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return added > 0
+
+        case .bindFolders:
+            guard case .fileURLs(let urls) = payload, !urls.isEmpty else { return false }
+            let bound = await bindDroppedFolderURLs(
+                urls,
+                allowOpenPanelFallbackOnBookmarkFailure: true
+            )
+            if bound > 0 && !panelController.isVisible {
+                await togglePanelFromStatusBar()
+            }
+            return bound > 0
+
+        case .saveClipboardImageOrText:
+            switch payload {
+            case .inMemoryImage(let rawImageData):
+                let created = await materializeClipboardImageData(rawImageData)
+                if created != nil && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return created != nil
+            case .inMemoryText(let text):
+                let created = await materializeClipboardTextContent(text, format: .markdown)
+                if created != nil && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return created != nil
+            case .fileURLs(let urls):
+                let added = await pinURLs(urls)
+                if added > 0 && !panelController.isVisible {
+                    await togglePanelFromStatusBar()
+                }
+                return added > 0
+            }
+        }
+    }
+
     public func relaunchApplication() {
         isRelaunchingApplication = true
         let bundleURL = Bundle.main.bundleURL
@@ -1776,11 +3467,69 @@ public final class AppCoordinator: AppCoordinating {
         activeGeneration &+= 1
         let token = activeGeneration
 
+        let groupSourceURLs: [URL] = (activeGroup?.sources ?? []).compactMap { src in
+            guard panelModel.brokenSourceReasons[src.id] == nil else { return nil }
+            return panelModel.resolvedSourceURLs[src.id]
+        }
+
+        if panelModel.isRecentsModeActive && !groupSourceURLs.isEmpty {
+            let mergedExcluded = Array(
+                Set((activeGroup?.sources ?? []).flatMap(\.excludedPatterns))
+            )
+            let filter = FileQueryFilter(
+                searchText: panelModel.searchText,
+                sortField: .modifiedAt,
+                sortAscending: false,
+                contentCategories: panelModel.selectedCategories,
+                finderTagColors: panelModel.selectedFinderTagColors,
+                modifiedDateFilter: panelModel.selectedModifiedDateRange,
+                fileExtensions: panelModel.selectedFileExtensions,
+                showHiddenFiles: panelModel.showHiddenFiles,
+                directoriesFirst: false,
+                excludedPatterns: mergedExcluded
+            )
+            panelModel.isLoadingDirectory = true
+            let recentsTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let nodes = try await self.fileIndexEngine.queryRecentFilesAcrossSources(
+                        groupSourceURLs,
+                        filter: filter,
+                        maxDepth: 2,
+                        limit: 100,
+                        generation: token
+                    )
+                    guard token == self.activeGeneration else { return }
+                    self.panelModel.availableTopExtensions = FileIndexEngine.extractTopExtensions(from: nodes, limit: 8)
+                    self.panelModel.displayedNodes = nodes
+                    self.panelModel.pruneSelectionToDisplayedNodes()
+                    self.panelModel.isLoadingDirectory = false
+                    self.syncDiagnosticsToUI()
+                } catch is CancellationError {
+                    guard token == self.activeGeneration else { return }
+                    self.panelModel.isLoadingDirectory = false
+                } catch FileIndexError.cancelledByNewerGeneration {
+                    if token == self.activeGeneration {
+                        self.panelModel.isLoadingDirectory = false
+                    }
+                } catch {
+                    guard token == self.activeGeneration else { return }
+                    self.panelModel.displayedNodes = []
+                    self.panelModel.clearSelection()
+                    self.panelModel.isLoadingDirectory = false
+                }
+            }
+            currentDirectoryLoadTask = recentsTask
+            await recentsTask.value
+            return
+        }
+
         guard let source = panelModel.activeSource,
               panelModel.brokenSourceReasons[source.id] == nil,
               let rootFolderURL = panelModel.resolvedSourceURLs[source.id]
         else {
             panelModel.displayedNodes = []
+            panelModel.clearSelection()
             panelModel.isLoadingDirectory = false
             return
         }
@@ -1800,10 +3549,6 @@ public final class AppCoordinator: AppCoordinating {
         )
         let isGroupWideSearch = !panelModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && panelModel.searchScope == .currentGroupAllSources
-        let groupSourceURLs: [URL] = (activeGroup?.sources ?? []).compactMap { src in
-            guard panelModel.brokenSourceReasons[src.id] == nil else { return nil }
-            return panelModel.resolvedSourceURLs[src.id]
-        }
 
         panelModel.isLoadingDirectory = true
 
@@ -1830,6 +3575,7 @@ public final class AppCoordinator: AppCoordinating {
                 guard token == self.activeGeneration else { return }
                 self.panelModel.availableTopExtensions = topExts
                 self.panelModel.displayedNodes = nodes
+                self.panelModel.pruneSelectionToDisplayedNodes()
                 self.panelModel.isLoadingDirectory = false
                 self.syncDiagnosticsToUI()
             } catch is CancellationError {
@@ -1847,6 +3593,7 @@ public final class AppCoordinator: AppCoordinating {
                     "macOS denied read permission for this folder"
                 )
                 self.panelModel.displayedNodes = []
+                self.panelModel.clearSelection()
                 self.panelModel.isLoadingDirectory = false
             } catch {
                 guard token == self.activeGeneration else { return }
@@ -1859,6 +3606,7 @@ public final class AppCoordinator: AppCoordinating {
                         "Folder is currently unreachable"
                     )
                     self.panelModel.displayedNodes = []
+                    self.panelModel.clearSelection()
                     self.panelModel.isLoadingDirectory = false
                 }
             }
@@ -1875,11 +3623,7 @@ public final class AppCoordinator: AppCoordinating {
     }
 
     private func syncUIPreferencesToPanelModel() {
-        panelModel.viewMode = activeGroup?.preferredViewMode ?? uiPreferences.panelViewMode
-        panelModel.thumbnailSizeTier = uiPreferences.thumbnailSizeTier
         panelModel.fontDensityTier = uiPreferences.fontDensityTier
-        panelModel.sortField = uiPreferences.sortField
-        panelModel.sortAscending = uiPreferences.sortAscending
         panelModel.directoriesFirst = uiPreferences.directoriesFirst
         panelModel.showHiddenFiles = uiPreferences.showHiddenFiles
         panelModel.hoverPreviewEnabled = uiPreferences.hoverPreviewEnabled
@@ -1887,10 +3631,25 @@ public final class AppCoordinator: AppCoordinating {
         panelModel.showDiagnosticsDrawer = uiPreferences.showDiagnosticsDrawer
         panelModel.isPermissionBannerDismissed = uiPreferences.isPermissionWarningDismissed
         panelModel.pinWindowLevelMode = uiPreferences.pinWindowLevelMode
+        panelModel.scratchpadDefaultImageFormat = uiPreferences.scratchpadImageFormat
+        applyActiveSourceLayoutPreferencesToPanelModel()
         panelController.setPinWindowLevelMode(uiPreferences.pinWindowLevelMode)
         panelController.dragDropCoordinator.springLoadedController.delayMilliseconds = uiPreferences.springLoadDelayMilliseconds
         panelController.preferredPanelSize = uiPreferences.preferredPanelSize
         panelController.preferredFreeFloatingOrigin = uiPreferences.preferredFreeFloatingOrigin
+    }
+
+    private func applyActiveSourceLayoutPreferencesToPanelModel() {
+        let source = panelModel.activeSource
+        panelModel.viewMode = source?.preferredViewModeOverride
+            ?? activeGroup?.preferredViewMode
+            ?? uiPreferences.panelViewMode
+        panelModel.thumbnailSizeTier = source?.preferredThumbnailSizeTierOverride
+            ?? uiPreferences.thumbnailSizeTier
+        panelModel.sortField = source?.preferredSortFieldOverride
+            ?? uiPreferences.sortField
+        panelModel.sortAscending = source?.preferredSortAscendingOverride
+            ?? uiPreferences.sortAscending
     }
 
     private func persistSnapshotIfWritable() async {
@@ -2006,6 +3765,14 @@ public final class AppCoordinator: AppCoordinating {
             self?.uiPreferences.pinWindowLevelMode = levelMode
         }
 
+        panelController.onOutboundDragConcluded = { [weak self] in
+            self?.drainPendingHoldToPeekDismissIfEligible()
+        }
+
+        panelController.onInboundDragConcluded = { [weak self] _ in
+            self?.drainPendingHoldToPeekDismissIfEligible()
+        }
+
         panelController.quickJumpController.onSelectGroup = { [weak self] chosenGroup, triggerEvent in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -2065,15 +3832,15 @@ public final class AppCoordinator: AppCoordinating {
             self?.presentSettingsWindow()
         }
         panelModel.onReloadDirectoryRequested = { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.reconcileActivePreviewAfterFileChange()
-                if let dir = self.panelModel.activeBrowseDirectoryURL {
-                    await self.fileIndexEngine.invalidateCache(for: dir)
+            self?.launchTrackedUIAction { coordinator in
+                await coordinator.reconcileActivePreviewAfterFileChange()
+                if let dir = coordinator.panelModel.activeBrowseDirectoryURL {
+                    await coordinator.fileIndexEngine.invalidateCache(for: dir)
                 }
-                await self.verifyAndRestoreAllBookmarks()
-                await self.reloadActiveSourceDirectory()
-                await self.reconcileActivePreviewAfterFileChange()
+                guard !Task.isCancelled, coordinator.lifecycleState != .shuttingDown else { return }
+                await coordinator.verifyAndRestoreAllBookmarks()
+                await coordinator.reloadActiveSourceDirectory()
+                await coordinator.reconcileActivePreviewAfterFileChange()
             }
         }
         panelModel.onSearchTextChanged = { [weak self] _ in
@@ -2083,6 +3850,9 @@ public final class AppCoordinator: AppCoordinating {
             guard let self else { return }
             self.panelModel.searchScope = scope
             Task { await self.reloadActiveSourceDirectory() }
+        }
+        panelModel.onToggleRecentsMode = { [weak self] in
+            Task { await self?.toggleRecentsMode() }
         }
         panelModel.onToggleViewMode = { [weak self] in
             guard let self else { return }
@@ -2099,12 +3869,7 @@ public final class AppCoordinator: AppCoordinating {
             self?.setFontDensityTier(tier)
         }
         panelModel.onUpdateSort = { [weak self] field, asc in
-            guard let self else { return }
-            self.panelModel.sortField = field
-            self.panelModel.sortAscending = asc
-            self.uiPreferences.sortField = field
-            self.uiPreferences.sortAscending = asc
-            Task { await self.reloadActiveSourceDirectory() }
+            Task { await self?.updateSort(field: field, ascending: asc) }
         }
         panelModel.onToggleDirectoriesFirst = { [weak self] in
             guard let self else { return }
@@ -2122,6 +3887,30 @@ public final class AppCoordinator: AppCoordinating {
         panelModel.onAddFolderSource = { [weak self] in
             Task { await self?.promptAndAddFolderSources() }
         }
+        panelModel.onAddFolderPreset = { [weak self] preset in
+            Task { await self?.promptAndAddFolderPreset(preset) }
+        }
+        panelModel.onDropFoldersToBindGroup = { [weak self] urls in
+            guard let self else { return false }
+            let hasValidDir = urls.contains { url in
+                var isDir: ObjCBool = false
+                let standardized = url.standardizedFileURL
+                guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir),
+                      isDir.boolValue
+                else { return false }
+                let isPkg = FileIndexEngine.isKnownPackageExtension(standardized.pathExtension)
+                    || ((try? standardized.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                return !isPkg
+            }
+            guard hasValidDir else { return false }
+            Task { @MainActor [weak self] in
+                _ = await self?.bindDroppedFolderURLs(
+                    urls,
+                    allowOpenPanelFallbackOnBookmarkFailure: true
+                )
+            }
+            return true
+        }
         panelModel.onSelectGroup = { [weak self] groupID in
             Task { await self?.switchActiveGroup(to: groupID, reason: .userManualSelect) }
         }
@@ -2131,24 +3920,35 @@ public final class AppCoordinator: AppCoordinating {
         panelModel.onRenameGroup = { [weak self] groupID, newName in
             Task { await self?.renameGroup(groupID: groupID, newName: newName) }
         }
+        panelModel.onSetGroupSymbol = { [weak self] groupID, symbol in
+            Task { await self?.setGroupSymbol(groupID: groupID, symbolName: symbol) }
+        }
+        panelModel.onMoveGroupOrder = { [weak self] groupID, offset in
+            Task { await self?.moveGroup(groupID: groupID, offset: offset) }
+        }
         panelModel.onDeleteGroup = { [weak self] groupID in
             Task { await self?.deleteGroup(groupID: groupID) }
         }
 
         panelModel.onSelectSource = { [weak self] sourceID in
-            guard let self else { return }
-            self.panelModel.selectedSourceID = sourceID
-            self.panelModel.currentSubfolderURL = nil
-            Task { await self.reloadActiveSourceDirectory() }
+            self?.launchTrackedUIAction { coordinator in
+                await coordinator.selectFolderSource(sourceID: sourceID)
+            }
         }
         panelModel.onEnterSubfolder = { [weak self] folderURL in
-            Task { await self?.enterSubfolder(folderURL) }
+            self?.launchTrackedUIAction { coordinator in
+                await coordinator.enterSubfolder(folderURL)
+            }
         }
         panelModel.onNavigateToBreadcrumbURL = { [weak self] targetURL in
-            Task { await self?.navigateToBreadcrumbURL(targetURL) }
+            self?.launchTrackedUIAction { coordinator in
+                await coordinator.navigateToBreadcrumbURL(targetURL)
+            }
         }
         panelModel.onNavigateUpParentFolder = { [weak self] in
-            Task { await self?.navigateUpParentFolder() }
+            self?.launchTrackedUIAction { coordinator in
+                await coordinator.navigateUpParentFolder()
+            }
         }
 
         panelModel.onRelinkFolderSource = { [weak self] sourceID in
@@ -2194,11 +3994,67 @@ public final class AppCoordinator: AppCoordinating {
         panelModel.onTogglePinNode = { [weak self] node in
             Task { await self?.togglePinNode(node) }
         }
+        panelModel.onBatchPinNodes = { [weak self] nodes in
+            Task { await self?.pinURLs(nodes.map(\.url)) }
+        }
+        panelModel.onDropURLsToPinStrip = { [weak self] urls in
+            guard let self, !urls.isEmpty else { return false }
+            Task { @MainActor [weak self] in
+                _ = await self?.pinURLs(urls)
+            }
+            return true
+        }
+        panelModel.onMovePinnedItemOrder = { [weak self] pinID, offset in
+            Task { await self?.movePinnedItem(pinnedID: pinID, offset: offset) }
+        }
         panelModel.onUnpinItem = { [weak self] pinID in
             Task { await self?.unpinItem(pinnedID: pinID) }
         }
         panelModel.onRelinkPinnedItem = { [weak self] pinID in
             Task { await self?.relinkPinnedItem(pinnedID: pinID) }
+        }
+
+        // Phase 4 F-26: Native File Clipboard, Duplicate, Finder Tags & Open With callbacks
+        panelModel.onCopyNodesToClipboard = { [weak self] nodes in
+            _ = self?.copyNodesToFileClipboard(nodes)
+        }
+        panelModel.onCanPasteFilesFromClipboard = { [weak self] in
+            self?.canPasteFilesFromClipboard() ?? false
+        }
+        panelModel.onPasteFilesFromClipboard = { [weak self] moveInsteadOfCopy in
+            _ = self?.pasteFilesFromClipboard(moveInsteadOfCopy: moveInsteadOfCopy)
+        }
+        panelModel.onDuplicateNodes = { [weak self] nodes in
+            Task { await self?.duplicateNodesInPlace(nodes) }
+        }
+        panelModel.onToggleFinderTagOnNodes = { [weak self] color, nodes in
+            Task { await self?.toggleFinderTagColor(color, on: nodes) }
+        }
+        panelModel.onClearFinderTagsOnNodes = { [weak self] nodes in
+            Task { await self?.clearFinderTagColors(on: nodes) }
+        }
+        panelModel.onOpenNodeWithApplication = { [weak self] node, appURL in
+            self?.openNode(node, withApplicationAt: appURL)
+        }
+
+        // Phase 5 F-29 & F-30: Per-Source Layout Reset & Clipboard Scratchpad Callbacks
+        panelModel.onResetSourceLayoutOverride = { [weak self] sourceID in
+            Task { await self?.clearFolderSourceLayoutOverride(sourceID: sourceID) }
+        }
+        panelModel.onInspectClipboardScratchpad = { [weak self] in
+            self?.inspectClipboardScratchpad() ?? .empty
+        }
+        panelModel.onInspectClipboardCompanionTextCount = { [weak self] in
+            self?.inspectClipboardCompanionTextCount()
+        }
+        panelModel.onMaterializeClipboardImage = { [weak self] format in
+            Task { _ = await self?.materializeClipboardImage(format: format) }
+        }
+        panelModel.onMaterializeClipboardText = { [weak self] format in
+            Task { _ = await self?.materializeClipboardText(format: format) }
+        }
+        panelModel.onSetScratchpadDefaultImageFormat = { [weak self] format in
+            self?.setScratchpadDefaultImageFormat(format)
         }
 
         panelModel.onBeginInlineRename = { [weak self] node in
@@ -2231,25 +4087,27 @@ public final class AppCoordinator: AppCoordinating {
 
         let moveNodesToTrashHandler: @MainActor ([FileNode]) -> Void = { [weak self] nodes in
             guard let self, !nodes.isEmpty else { return }
-            Task { @MainActor in
+            self.launchTrackedUIAction { coordinator in
                 do {
-                    try await self.panelController.dragDropCoordinator.moveToTrash(urls: nodes.map(\.url))
+                    try await coordinator.panelController.dragDropCoordinator.moveToTrash(urls: nodes.map(\.url))
+                    guard !Task.isCancelled, coordinator.lifecycleState != .shuttingDown else { return }
                     for node in nodes {
-                        await self.previewEngine.evictThumbnails(underDirectory: node.url)
+                        await coordinator.previewEngine.evictThumbnails(underDirectory: node.url)
                     }
-                    if let browseURL = self.panelModel.activeBrowseDirectoryURL {
-                        await self.fileIndexEngine.invalidateCache(for: browseURL)
+                    if let browseURL = coordinator.panelModel.activeBrowseDirectoryURL {
+                        await coordinator.fileIndexEngine.invalidateCache(for: browseURL)
                     }
-                    self.panelModel.selectedNodeID = nil
-                    self.panelModel.statusBannerMessage = L10n.tr(
+                    coordinator.panelModel.selectedNodeID = nil
+                    coordinator.panelModel.statusBannerMessage = L10n.tr(
                         "已将 \(nodes.count) 个项目移入系统废纸篓",
                         "Moved \(nodes.count) item(s) to System Trash"
                     )
-                    await self.verifyAndRestoreAllBookmarks()
-                    await self.reloadActiveSourceDirectory()
-                    await self.reconcileActivePreviewAfterFileChange()
+                    guard !Task.isCancelled, coordinator.lifecycleState != .shuttingDown else { return }
+                    await coordinator.verifyAndRestoreAllBookmarks()
+                    await coordinator.reloadActiveSourceDirectory()
+                    await coordinator.reconcileActivePreviewAfterFileChange()
                 } catch {
-                    self.panelModel.statusBannerMessage = L10n.tr("移入废纸篓失败", "Failed to move item(s) to Trash")
+                    coordinator.panelModel.statusBannerMessage = L10n.tr("移入废纸篓失败", "Failed to move item(s) to Trash")
                 }
             }
         }
@@ -2259,7 +4117,21 @@ public final class AppCoordinator: AppCoordinating {
         }
 
         panelModel.onEvaluateInboundDropOperation = { [weak self] urls, modifiers, sourceMask in
-            guard let self,
+            guard let self else { return [] }
+            if self.panelModel.activeSource == nil {
+                let negotiated = DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: sourceMask)
+                guard negotiated != [] else { return [] }
+                let hasPlainDir = urls.contains { url in
+                    var isDir: ObjCBool = false
+                    let std = url.standardizedFileURL
+                    guard FileManager.default.fileExists(atPath: std.path, isDirectory: &isDir), isDir.boolValue else { return false }
+                    let isPkg = FileIndexEngine.isKnownPackageExtension(std.pathExtension)
+                        || ((try? std.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true)
+                    return !isPkg
+                }
+                return hasPlainDir ? negotiated : []
+            }
+            guard !self.panelModel.isRecentsModeActive,
                   let source = self.panelModel.activeSource,
                   self.panelModel.brokenSourceReasons[source.id] == nil,
                   let destURL = self.panelModel.activeBrowseDirectoryURL
@@ -2284,7 +4156,11 @@ public final class AppCoordinator: AppCoordinating {
         }
 
         panelModel.onInboundFilesDropped = { [weak self] urls, modifiers in
-            guard let self,
+            guard let self else { return false }
+            if self.panelModel.activeSource == nil {
+                return self.panelModel.onDropFoldersToBindGroup?(urls) ?? false
+            }
+            guard !self.panelModel.isRecentsModeActive,
                   let source = self.panelModel.activeSource,
                   self.panelModel.brokenSourceReasons[source.id] == nil,
                   let destURL = self.panelModel.activeBrowseDirectoryURL
@@ -2306,8 +4182,8 @@ public final class AppCoordinator: AppCoordinating {
                 return false
             }
             if self.activeGroupID != groupID {
-                Task { @MainActor [weak self] in
-                    await self?.switchActiveGroup(to: groupID, reason: .userManualSelect)
+                self.launchTrackedUIAction { coordinator in
+                    await coordinator.switchActiveGroup(to: groupID, reason: .userManualSelect)
                 }
             }
             return self.handleInboundDrop(urls: urls, into: folderURL, modifiers: modifiers)
@@ -2409,7 +4285,7 @@ public final class AppCoordinator: AppCoordinating {
                    browsePath == watchedPath || browsePath.hasPrefix(watchedPath + "/") || watchedPath.hasPrefix(browsePath + "/")
                 {
                     shouldReloadActiveView = true
-                } else if self.panelModel.searchScope == .currentGroupAllSources {
+                } else if self.panelModel.searchScope == .currentGroupAllSources || self.panelModel.isRecentsModeActive {
                     let groupRootPaths = (self.activeGroup?.sources ?? []).compactMap {
                         self.panelModel.resolvedSourceURLs[$0.id]?.standardizedFileURL.path
                     }
@@ -2508,12 +4384,15 @@ public final class AppCoordinator: AppCoordinating {
             panelModel.selectedSourceID = activeGroup?.sources.first?.id
             panelModel.currentSubfolderURL = nil
         }
+        applyActiveSourceLayoutPreferencesToPanelModel()
     }
 
     private func syncDiagnosticsToUI() {
         panelModel.inputMonitoringStatus = inputMonitoringStatus
         panelModel.accessibilityStatus = accessibilityStatus
         panelModel.requiresProcessRelaunchForEventTap = triggerDiagnostics.requiresProcessRelaunchForEventTap
+        let mainHotKeyText = snapshot.triggerConfig.formattedMainHotKeyDisplay
+        panelModel.formattedMainHotKeyText = mainHotKeyText
 
         statusBarController.updateMenuMetadata(
             groups: snapshot.groups,
@@ -2521,7 +4400,8 @@ public final class AppCoordinator: AppCoordinating {
             inputMonitoringStatus: inputMonitoringStatus,
             isEventTapActive: triggerDiagnostics.isEventTapActive,
             isPaused: triggerDiagnostics.isPausedByUser,
-            canCheckUpdates: updateCoordinator.canCheckForUpdates
+            canCheckUpdates: updateCoordinator.canCheckForUpdates,
+            mainHotKeyDisplay: mainHotKeyText
         )
 
         let bookmarkCount = snapshot.groups.reduce(0) { $0 + $1.sources.count }
@@ -2592,7 +4472,8 @@ public final class AppCoordinator: AppCoordinating {
             .ubiquitousItemDownloadingStatusKey,
         ])
         let isDir = vals?.isDirectory ?? false
-        let isPkg = vals?.isPackage ?? false
+        let isPkg = (vals?.isPackage ?? false)
+            || (isDir && FileIndexEngine.isKnownPackageExtension(standardized.pathExtension))
         let isLink = (vals?.isSymbolicLink == true) || (vals?.isAliasFile == true)
         let isBroken = isLink && !FileManager.default.fileExists(atPath: standardized.resolvingSymlinksInPath().path)
         let isDataless = (rawName.hasPrefix(".") && rawName.hasSuffix(".icloud"))
@@ -2600,6 +4481,7 @@ public final class AppCoordinator: AppCoordinating {
         let uti = vals?.contentType?.identifier
             ?? UTType(filenameExtension: standardized.pathExtension)?.identifier
             ?? (isDir ? UTType.folder.identifier : UTType.data.identifier)
+        let finderTagRawCodes = isBroken ? [] : DragDropCoordinator.readFinderTagColors(at: standardized).map(\.rawValue)
         return FileNode(
             id: standardized.path,
             url: standardized,
@@ -2612,19 +4494,105 @@ public final class AppCoordinator: AppCoordinating {
             contentTypeIdentifier: uti,
             fileSize: Int64(vals?.fileSize ?? 0),
             modifiedAt: vals?.contentModificationDate ?? Date(),
-            createdAt: vals?.creationDate ?? Date()
+            createdAt: vals?.creationDate ?? Date(),
+            finderTagColors: finderTagRawCodes
         )
     }
 }
 
-// MARK: - Reusable NSApplicationDelegate Host for Main App Target
+// MARK: - Phase 5 F-31: macOS System Services Provider & Reusable NSApplicationDelegate Host
+
+public enum SystemServiceActionKind: String, Sendable, Equatable {
+    case pinItems
+    case bindFolders
+    case saveClipboardImageOrText
+}
+
+/// 供 macOS 系统「服务 (Finder / Safari / Preview Services)」调用的 Objective-C 选择子宿主。
+@MainActor
+public final class FolderSliceSystemServiceProvider: NSObject {
+    public weak var coordinator: AppCoordinator?
+
+    public init(coordinator: AppCoordinator? = nil) {
+        self.coordinator = coordinator
+        super.init()
+    }
+
+    @objc(pinToFolderSliceService:userData:error:)
+    public func pinToFolderSliceService(
+        _ pboard: NSPasteboard,
+        userData _: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        dispatchServiceSynchronouslyExtractingPayload(
+            from: pboard,
+            action: .pinItems,
+            requiresFileURLs: true,
+            error: error
+        )
+    }
+
+    @objc(bindFolderToFolderSliceService:userData:error:)
+    public func bindFolderToFolderSliceService(
+        _ pboard: NSPasteboard,
+        userData _: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        dispatchServiceSynchronouslyExtractingPayload(
+            from: pboard,
+            action: .bindFolders,
+            requiresFileURLs: true,
+            error: error
+        )
+    }
+
+    @objc(saveToFolderSliceScratchpadService:userData:error:)
+    public func saveToFolderSliceScratchpadService(
+        _ pboard: NSPasteboard,
+        userData _: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        dispatchServiceSynchronouslyExtractingPayload(
+            from: pboard,
+            action: .saveClipboardImageOrText,
+            requiresFileURLs: false,
+            error: error
+        )
+    }
+
+    private func dispatchServiceSynchronouslyExtractingPayload(
+        from pboard: NSPasteboard,
+        action: SystemServiceActionKind,
+        requiresFileURLs: Bool,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        guard let coordinator else {
+            error.pointee = L10n.tr("文件夹夹尚未就绪", "Folder Slice is not ready") as NSString
+            return
+        }
+        guard let payload = coordinator.panelController.dragDropCoordinator.extractSystemServicePayload(
+            from: pboard,
+            requiresFileURLs: requiresFileURLs
+        ) else {
+            error.pointee = L10n.tr(
+                "未在服务请求中找到可处理的文件、图片或文本",
+                "No supported files, image, or text found in service request"
+            ) as NSString
+            return
+        }
+        coordinator.enqueueOrDispatchSystemServicePayload(payload, action: action)
+    }
+}
 
 @MainActor
 public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
     public let singleInstanceGuard = SingleInstanceGuard()
     public private(set) var coordinator: AppCoordinator?
+    public private(set) var systemServiceProvider: FolderSliceSystemServiceProvider?
     public var updateCoordinatorFactory: (@MainActor () -> any AppUpdateCoordinating)?
 
+    private var hasCompletedBootstrap: Bool = false
+    private var pendingIncomingURLs: [URL] = []
     private let logger = Logger(subsystem: "com.folderslice.app", category: "AppDelegate")
 
     public override init() {
@@ -2642,6 +4610,10 @@ public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
         let appCoordinator = AppCoordinator(updateCoordinator: updater)
         self.coordinator = appCoordinator
 
+        let serviceProvider = FolderSliceSystemServiceProvider(coordinator: appCoordinator)
+        self.systemServiceProvider = serviceProvider
+        NSApp.servicesProvider = serviceProvider
+
         singleInstanceGuard.startObservingWakeNotifications { [weak appCoordinator] in
             guard let appCoordinator else { return }
             appCoordinator.statusBarController.flashHighlightBriefly()
@@ -2652,13 +4624,30 @@ public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             do {
                 try await appCoordinator.bootstrap()
+                guard let self else { return }
+                self.hasCompletedBootstrap = true
+                if !self.pendingIncomingURLs.isEmpty {
+                    let queued = self.pendingIncomingURLs
+                    self.pendingIncomingURLs.removeAll()
+                    _ = await appCoordinator.handleIncomingURLs(queued)
+                }
             } catch {
                 let nsErr = error as NSError
-                logger.error("Bootstrap failed (domain=\(nsErr.domain, privacy: .public) code=\(nsErr.code, privacy: .public)): \(error.localizedDescription, privacy: .private)")
+                self?.logger.error("Bootstrap failed (domain=\(nsErr.domain, privacy: .public) code=\(nsErr.code, privacy: .public)): \(error.localizedDescription, privacy: .private)")
             }
+        }
+    }
+
+    public func application(_: NSApplication, open urls: [URL]) {
+        guard let coordinator, hasCompletedBootstrap else {
+            pendingIncomingURLs.append(contentsOf: urls)
+            return
+        }
+        Task { @MainActor in
+            _ = await coordinator.handleIncomingURLs(urls)
         }
     }
 

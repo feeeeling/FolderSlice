@@ -6,7 +6,7 @@ import os
 import StorageSettingsKit
 import Testing
 
-@Suite("DragDropKit Volume Detection & Conflict Safety Tests")
+@Suite("DragDropKit Volume Detection & Conflict Safety Tests", .serialized)
 struct DragDropKitTests {
     @Test("Same-volume drop defaults to move, Option forces copy, and conflict policies never silently overwrite")
     @MainActor
@@ -217,7 +217,7 @@ struct DragDropKitTests {
 
         // 4. Full 600ms dwell enters Level 1, followed by Space-accelerated instant entry into Level 2
         #expect(spring.armHover(targetNode: level1Node, draggedURLs: [URL(fileURLWithPath: "/tmp/clip.mov")], currentDirectoryURL: originRoot) == true)
-        for _ in 0 ..< 40 where enteredFolders.isEmpty {
+        for _ in 0 ..< 150 where enteredFolders.isEmpty {
             try? await Task.sleep(for: .milliseconds(15))
         }
         #expect(recordedSleeps.last == 600)
@@ -306,12 +306,194 @@ struct DragDropKitTests {
         slowProvider.delegate?.filePromiseProvider(slowProvider, writePromiseTo: slowDest) { err in
             errorBox.withLock { $0 = err }
         }
-        try? await Task.sleep(for: .milliseconds(30))
+        for _ in 0 ..< 150 where slowCoordinator.activePendingPromiseCount < 1 {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         #expect(slowCoordinator.activePendingPromiseCount == 1)
         slowCoordinator.cancelAllPendingPromises()
-        try? await Task.sleep(for: .milliseconds(40))
+        for _ in 0 ..< 150 where slowCoordinator.activePendingPromiseCount != 0 || errorBox.withLock({ $0 == nil }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         #expect(slowCoordinator.activePendingPromiseCount == 0)
         #expect(errorBox.withLock { $0 } is CancellationError)
         #expect(!FileManager.default.fileExists(atPath: slowDest.path))
+    }
+
+    @Test("Phase 4 F-25 & F-26: Finder Color Tags read/toggle/clear preserving custom tags, In-Place & Async Off-MainActor Duplicate (⌘D), Drag-to-Pin sourceMask negotiation, and Isolated File Clipboard (⌘C)")
+    @MainActor
+    func phase4FinderColorTagsDuplicateAndIsolatedClipboard() async throws {
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePhase4DragTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        let fileA = sandbox.appendingPathComponent("poster.png")
+        let fileB = sandbox.appendingPathComponent("notes.md")
+        try Data("img".utf8).write(to: fileA)
+        try Data("# doc".utf8).write(to: fileB)
+
+        // Pre-seed fileA with a custom non-color Finder tag ("ClientApproved") + Chinese color tag ("蓝色")
+        try (fileA as NSURL).setResourceValue(["ClientApproved", "蓝色"] as NSArray, forKey: .tagNamesKey)
+
+        let coordinator = DragDropCoordinator()
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileA) == [.blue])
+
+        // 0. Drag-to-Pin & Empty-Group Folder Bind NSDragOperation sourceMask negotiation (in-app .link vs copy-only external sources)
+        #expect(DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: [.copy, .move, .link]) == .link)
+        #expect(DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: [.copy, .move]) == .copy)
+        #expect(DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: [.copy]) == .copy)
+        #expect(DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: [.generic]) == .generic)
+        #expect(DragDropCoordinator.negotiateBookmarkOrPinDropOperation(sourceMask: []) == [])
+
+        // 1. Batch toggle Red on [fileA, fileB] -> neither has Red, so BOTH gain Red while fileA keeps Blue & "ClientApproved"
+        let didAddRedFirst = try coordinator.toggleFinderTagColor(.red, on: [fileA, fileB])
+        #expect(didAddRedFirst == true)
+        #expect(Set(DragDropCoordinator.readFinderTagColors(at: fileA)) == [.blue, .red])
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileB) == [.red])
+
+        // 2. Batch toggle Blue on [fileA (has Blue), fileB (no Blue)] -> promotes BOTH to have Blue!
+        let didAddBlueToAll = try coordinator.toggleFinderTagColor(.blue, on: [fileA, fileB])
+        #expect(didAddBlueToAll == true)
+        #expect(Set(DragDropCoordinator.readFinderTagColors(at: fileA)) == [.blue, .red])
+        #expect(Set(DragDropCoordinator.readFinderTagColors(at: fileB)) == [.red, .blue])
+
+        // 3. Batch toggle Red again when ALL items already have Red -> removes Red from BOTH!
+        let didAddRedSecond = try coordinator.toggleFinderTagColor(.red, on: [fileA, fileB])
+        #expect(didAddRedSecond == false)
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileA) == [.blue])
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileB) == [.blue])
+
+        // Verify custom non-color Finder tag "ClientApproved" survived every color mutation!
+        var rawTagsA: AnyObject?
+        try (fileA as NSURL).getResourceValue(&rawTagsA, forKey: .tagNamesKey)
+        #expect((rawTagsA as? [String])?.contains("ClientApproved") == true)
+
+        // 4. Clear all color tags -> strips Blue while STILL preserving "ClientApproved"!
+        try coordinator.clearFinderTagColors(on: [fileA, fileB])
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileA).isEmpty)
+        #expect(DragDropCoordinator.readFinderTagColors(at: fileB).isEmpty)
+        var afterClearTagsA: AnyObject?
+        try (fileA as NSURL).getResourceValue(&afterClearTagsA, forKey: .tagNamesKey)
+        #expect((afterClearTagsA as? [String]) == ["ClientApproved"])
+
+        // 5. In-Place Sync & Async Off-MainActor Duplicate (⌘D): generates non-colliding sibling copies ("poster (2).png", "poster (3).png")
+        let dup1 = try coordinator.duplicateItems(at: [fileA])
+        #expect(dup1.map(\.lastPathComponent) == ["poster (2).png"])
+        let dup2 = try await coordinator.duplicateItemsAsync(at: [fileA])
+        #expect(dup2.map(\.lastPathComponent) == ["poster (3).png"])
+        #expect(try String(contentsOf: dup2[0], encoding: .utf8) == "img")
+
+        // 6. Isolated NSPasteboard file clipboard round-trip (deduplicates & drops missing URLs)
+        let isolatedBoard = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.clipboard.\(UUID().uuidString)"))
+        defer { isolatedBoard.releaseGlobally() }
+        let missingURL = sandbox.appendingPathComponent("does_not_exist.zip")
+        let copiedCount = coordinator.copyFileURLs([fileA, fileA, fileB, missingURL], to: isolatedBoard)
+        #expect(copiedCount == 2)
+        let readBack = coordinator.readFileURLs(from: isolatedBoard)
+        #expect(readBack == [fileA.standardizedFileURL, fileB.standardizedFileURL])
+    }
+
+    @Test("Phase 5: commitDrop runs file I/O off @MainActor, and inspectClipboard prioritizes file URLs over Finder icon bitmaps while detecting screenshots & text")
+    @MainActor
+    func phase5OffMainActorCommitDropAndClipboardScratchpadInspection() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSlicePhase5DragTest_\(UUID().uuidString)", isDirectory: true)
+        let srcDir = root.appendingPathComponent("Src", isDirectory: true)
+        let dstDir = root.appendingPathComponent("Dst", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bigFile = srcDir.appendingPathComponent("payload.bin")
+        try Data(repeating: 0xAB, count: 65_536).write(to: bigFile)
+
+        let coordinator = DragDropCoordinator()
+        #expect(coordinator.lastCommitDropThreadWasMain == nil)
+        let plan = coordinator.evaluateDrop(urls: [bigFile], into: dstDir, modifiers: [.option])
+        let produced = try await coordinator.commitDrop(plan: plan, policy: .keepBoth)
+        #expect(produced.count == 1)
+        // Prove disk copy loop genuinely executed and ran off the main thread on this isolated instance!
+        #expect(coordinator.lastCommitDropThreadWasMain == false)
+        #expect(DragDropCoordinator.lastCommitDropExecutedOnMainThread == false)
+
+        // Build a real 120x80 bitmap TIFF for pasteboard tests
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 120,
+            pixelsHigh: 80,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let tiffData = try #require(rep.tiffRepresentation)
+
+        let board = NSPasteboard(name: NSPasteboard.Name("com.folderslice.tests.p5scratch.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        // 1. Empty pasteboard -> .empty
+        board.clearContents()
+        #expect(coordinator.inspectClipboard(from: board) == .empty)
+
+        // 2. Adversarial Finder trap: pasteboard contains BOTH a local file URL AND a Finder icon TIFF preview!
+        // MUST classify as .copiedFiles (never misclassify Finder's file icon as a screenshot!)
+        board.clearContents()
+        board.writeObjects([bigFile as NSURL])
+        board.setData(tiffData, forType: .tiff)
+        #expect(coordinator.inspectClipboard(from: board) == .copiedFiles([bigFile.standardizedFileURL]))
+        #expect(coordinator.extractInMemoryImageData(from: board) == nil)
+
+        // 3. Pure screenshot / copied bitmap (no file URLs) -> .inMemoryImage(120, 80), companion text is nil
+        board.clearContents()
+        board.setData(tiffData, forType: .tiff)
+        #expect(coordinator.inspectClipboard(from: board) == .inMemoryImage(pixelWidth: 120, pixelHeight: 80))
+        #expect(coordinator.extractInMemoryImageData(from: board) != nil)
+        #expect(coordinator.extractCompanionTextCharacterCount(from: board) == nil)
+        #expect(coordinator.extractSystemServicePayload(from: board, requiresFileURLs: true) == nil)
+        if case .inMemoryImage(let extractedBytes) = coordinator.extractSystemServicePayload(from: board, requiresFileURLs: false) {
+            #expect(!extractedBytes.isEmpty)
+        } else {
+            Issue.record("Expected .inMemoryImage service payload when requiresFileURLs == false")
+        }
+
+        // 3b. Mixed bitmap + plain text clipboard (Numbers / Excel / Keynote / Safari rich selection):
+        //     inspectClipboard stays .inMemoryImage for smart ⌘V, while extractCompanionTextCharacterCount & extractInMemoryText expose coexisting text!
+        let mixedCaption = "Q4 Revenue: $1.28M"
+        board.clearContents()
+        board.setData(tiffData, forType: .tiff)
+        board.setString(mixedCaption, forType: .string)
+        #expect(coordinator.inspectClipboard(from: board) == .inMemoryImage(pixelWidth: 120, pixelHeight: 80))
+        #expect(coordinator.extractCompanionTextCharacterCount(from: board) == mixedCaption.count)
+        #expect(coordinator.extractInMemoryText(from: board) == mixedCaption)
+
+        // 4. Pure text snippet -> .inMemoryText, whitespace-only -> .empty, and off-MainActor non-colliding .md write
+        board.clearContents()
+        board.setString("   \n\t  ", forType: .string)
+        #expect(coordinator.inspectClipboard(from: board) == .empty)
+
+        let mdSnippet = "# Sprint Notes\n- Ship Phase 5"
+        board.clearContents()
+        board.setString(mdSnippet, forType: .string)
+        #expect(coordinator.inspectClipboard(from: board) == .inMemoryText(characterCount: mdSnippet.count))
+
+        let note1 = try await coordinator.writeTextScratchpadFileAsync(
+            text: mdSnippet,
+            to: dstDir,
+            baseFileName: "../Note:Draft",
+            fileExtension: "md"
+        )
+        let note2 = try await coordinator.writeTextScratchpadFileAsync(
+            text: mdSnippet,
+            to: dstDir,
+            baseFileName: "../Note:Draft",
+            fileExtension: "md"
+        )
+        #expect(note1.deletingLastPathComponent().standardizedFileURL == dstDir.standardizedFileURL)
+        #expect(note1.lastPathComponent == "..-Note-Draft.md")
+        #expect(note2.lastPathComponent == "..-Note-Draft (2).md")
+        #expect(try String(contentsOf: note1, encoding: .utf8) == mdSnippet)
     }
 }

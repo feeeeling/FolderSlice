@@ -282,12 +282,17 @@ public final class TriggerEngine: TriggerEngineProtocol {
     private var lastPostMouseUpDragChangeCount: Int = 0
     private var previousMoveLocation: CGPoint?
     private var previousMoveTimestamp: ContinuousClock.Instant?
+    private var lastMainHotKeyPressTimestamp: ContinuousClock.Instant?
 
     /// 边缘轻扫 (Edge Flick) 正交撞击速度阈值 (pt/s)
     private static let edgeFlickOrthogonalVelocityThresholdPtPerSec: CGFloat = 900.0
 
     public private(set) var diagnostics = TriggerRuntimeDiagnostics()
     public var onDiagnosticsChanged: (@MainActor (TriggerRuntimeDiagnostics) -> Void)?
+    /// Phase 4 F-24：主全局热键松开回调（参数为本次按下到松开的持续毫秒数，供 Hold-to-Peek / Smart Hybrid 判定）。
+    public var onMainHotKeyReleased: (@MainActor (Double) -> Void)?
+    /// 偏好设置快捷键录制器处于捕获态时临时挂起 Carbon 全局拦截，允许重新录制当前已绑定组合键而不误触发面板。
+    public private(set) var isShortcutRecorderActive: Bool = false
 
     public init(
         permissionsManager: any SystemPermissionsManaging,
@@ -358,12 +363,27 @@ public final class TriggerEngine: TriggerEngineProtocol {
         notifyDiagnostics()
     }
 
+    public func setShortcutRecorderSuspended(_ suspended: Bool) {
+        guard isShortcutRecorderActive != suspended else { return }
+        isShortcutRecorderActive = suspended
+        lastMainHotKeyPressTimestamp = nil
+        if suspended {
+            hotKeyRegistrar.unregister()
+        } else {
+            registerConfiguredHotKey()
+            registerConfiguredQuickJumpHotKey()
+        }
+    }
+
     public func applyConfig(_ config: TriggerConfig) async {
         self.config = config
+        lastMainHotKeyPressTimestamp = nil
         cancelArmedDwell()
         resetDoubleTapModifierState()
-        registerConfiguredHotKey()
-        registerConfiguredQuickJumpHotKey()
+        if !isShortcutRecorderActive {
+            registerConfiguredHotKey()
+            registerConfiguredQuickJumpHotKey()
+        }
         reconcileDoubleTapModifierMonitors()
         await reconcileMiddleClickInterceptorTap()
     }
@@ -400,6 +420,8 @@ public final class TriggerEngine: TriggerEngineProtocol {
     }
 
     public func stopListening() {
+        lastMainHotKeyPressTimestamp = nil
+        isShortcutRecorderActive = false
         cancelArmedDwell()
         tearDownEventTapOnly()
         tearDownMiddleClickTapOnly()
@@ -737,10 +759,19 @@ public final class TriggerEngine: TriggerEngineProtocol {
             return .success(())
         }
 
-        let result = hotKeyRegistrar.register(slot: .mainPanel, keyCode: keyCode, modifiers: modifiers) { [weak self] in
-            guard let self else { return }
-            self.handleCarbonHotKeyPressed()
-        }
+        let result = hotKeyRegistrar.register(
+            slot: .mainPanel,
+            keyCode: keyCode,
+            modifiers: modifiers,
+            onPressed: { [weak self] in
+                guard let self else { return }
+                self.handleCarbonHotKeyPressed()
+            },
+            onReleased: { [weak self] in
+                guard let self else { return }
+                self.handleCarbonHotKeyReleased()
+            }
+        )
 
         switch result {
         case .success:
@@ -776,7 +807,25 @@ public final class TriggerEngine: TriggerEngineProtocol {
         return result
     }
 
-    private func handleCarbonHotKeyPressed() {
+    public func simulateMainHotKeyPress(at timestamp: ContinuousClock.Instant = .now) {
+        handleCarbonHotKeyPressed(at: timestamp)
+    }
+
+    public func simulateMainHotKeyRelease(at timestamp: ContinuousClock.Instant = .now) {
+        handleCarbonHotKeyReleased(at: timestamp)
+    }
+
+    private func handleCarbonHotKeyPressed(at timestamp: ContinuousClock.Instant = .now) {
+        guard !isShortcutRecorderActive else { return }
+        // 防键盘长按连发 / Karabiner 合成重复按下：在收到 kEventHotKeyReleased 之前（10 秒窗口内）忽略重复按下事件，
+        // 避免长按 >400ms 时误二次触发收起面板或重置按住计时起点。
+        if let existingPress = lastMainHotKeyPressTimestamp {
+            let heldSoFarMs = Self.elapsedMilliseconds(from: existingPress, to: timestamp)
+            if heldSoFarMs >= 0.0 && heldSoFarMs < 10_000.0 {
+                return
+            }
+        }
+        lastMainHotKeyPressTimestamp = timestamp
         let appKitCursor = NSEvent.mouseLocation
         let quartzCursor = topology.appKitToQuartz(appKitCursor)
         let displayID = topology.display(containingQuartzPoint: quartzCursor)?.displayID ?? CGMainDisplayID()
@@ -786,12 +835,25 @@ public final class TriggerEngine: TriggerEngineProtocol {
             source: .globalHotKey,
             edge: nil,
             screenDisplayID: displayID,
-            appKitCursorPoint: appKitCursor
+            appKitCursorPoint: appKitCursor,
+            timestamp: timestamp
         )
         emit(event)
     }
 
+    private func handleCarbonHotKeyReleased(at timestamp: ContinuousClock.Instant = .now) {
+        guard !isShortcutRecorderActive else {
+            lastMainHotKeyPressTimestamp = nil
+            return
+        }
+        guard let pressStart = lastMainHotKeyPressTimestamp else { return }
+        lastMainHotKeyPressTimestamp = nil
+        let heldMs = max(0.0, Self.elapsedMilliseconds(from: pressStart, to: timestamp))
+        onMainHotKeyReleased?(heldMs)
+    }
+
     private func handleCarbonQuickJumpHotKeyPressed() {
+        guard !isShortcutRecorderActive else { return }
         let appKitCursor = NSEvent.mouseLocation
         let quartzCursor = topology.appKitToQuartz(appKitCursor)
         let displayID = topology.display(containingQuartzPoint: quartzCursor)?.displayID ?? CGMainDisplayID()

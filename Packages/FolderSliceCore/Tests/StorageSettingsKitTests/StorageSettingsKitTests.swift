@@ -2,7 +2,7 @@ import Foundation
 import StorageSettingsKit
 import Testing
 
-@Suite("StorageSettingsKit Atomic JSON & Schema Tests")
+@Suite("StorageSettingsKit Atomic JSON & Schema Tests", .serialized)
 struct StorageSettingsKitTests {
     private func makeIsolatedDirectories() throws -> (root: URL, support: URL, caches: URL) {
         let root = FileManager.default.temporaryDirectory
@@ -335,5 +335,235 @@ struct StorageSettingsKitTests {
         store.springLoadDelayMilliseconds = 450
         #expect(store.pinWindowLevelMode == .desktopAttached)
         #expect(store.springLoadDelayMilliseconds == 450)
+    }
+
+    @Test("Phase 4 F-24 & F-25: HotKeyInteractionMode backward compatibility, CarbonHotKeyFormatter validation, StandardFolderPreset, and FinderTagColor aliases")
+    func phase4HotKeyFormatterPresetsAndTagAliases() throws {
+        try L10n.withIsolatedLanguageScope(initial: .zhHans) {
+            try runPhase4HotKeyFormatterPresetsAndTagAliases()
+        }
+    }
+
+    private func runPhase4HotKeyFormatterPresetsAndTagAliases() throws {
+
+        // 1. Default TriggerConfig formatting & backward compatibility
+        let defaultCfg = TriggerConfig.makeDefault()
+        #expect(defaultCfg.hotKeyInteractionMode == .toggle)
+        #expect(defaultCfg.formattedMainHotKeyDisplay == "⌥Space")
+        #expect(defaultCfg.formattedQuickJumpHotKeyDisplay == "⌃⌥Space")
+
+        // 2. CarbonHotKeyFormatter rejects unsafe bare typing keys & Esc, accepts valid modifier combos and F-keys
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 0, modifiers: 0) == false) // bare 'A'
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 49, modifiers: 0) == false) // bare Space
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 0, modifiers: CarbonHotKeyFormatter.carbonShiftKey) == false) // Shift+A
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 53, modifiers: CarbonHotKeyFormatter.carbonCmdKey) == false) // Cmd+Esc disallowed
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 111, modifiers: 0) == true) // F12 allowed without modifier
+        #expect(CarbonHotKeyFormatter.format(keyCode: 111, modifiers: 0) == "F12")
+
+        let cmdShiftMods = CarbonHotKeyFormatter.carbonModifiers(command: true, option: false, control: false, shift: true)
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 3, modifiers: cmdShiftMods) == true) // ⇧⌘F
+        #expect(CarbonHotKeyFormatter.format(keyCode: 3, modifiers: cmdShiftMods) == "⇧⌘F")
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 10, modifiers: CarbonHotKeyFormatter.carbonOptionKey) == true) // ISO ⌥§
+        #expect(CarbonHotKeyFormatter.format(keyCode: 10, modifiers: CarbonHotKeyFormatter.carbonOptionKey) == "⌥§")
+        #expect(CarbonHotKeyFormatter.isValidGlobalHotKey(keyCode: 83, modifiers: CarbonHotKeyFormatter.carbonCmdKey) == true) // Extended ⌘Keypad 1
+        #expect(CarbonHotKeyFormatter.format(keyCode: 83, modifiers: CarbonHotKeyFormatter.carbonCmdKey) == "⌘Keypad 1")
+        #expect(CarbonHotKeyFormatter.format(keyCode: nil, modifiers: nil) == "未设置")
+
+        // 3. Codable round-trip for HotKeyInteractionMode (.holdToPeek / .smartHybrid)
+        var snap = AppStorageSnapshot.makeDefault()
+        snap.triggerConfig.hotKeyInteractionMode = .smartHybrid
+        snap.triggerConfig.hotKeyCode = 3
+        snap.triggerConfig.hotKeyModifiers = cmdShiftMods
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let data = try encoder.encode(snap)
+        let roundTripped = try decoder.decode(AppStorageSnapshot.self, from: data)
+        #expect(roundTripped.triggerConfig.hotKeyInteractionMode == .smartHybrid)
+        #expect(roundTripped.triggerConfig.formattedMainHotKeyDisplay == "⇧⌘F")
+
+        // 4. FinderTagColor alias recognition & custom non-color tag preservation check
+        #expect(FinderTagColor.recognizedColor(fromRawTagName: "Red\n6") == .red)
+        #expect(FinderTagColor.recognizedColor(fromRawTagName: "红色") == .red)
+        #expect(FinderTagColor.recognizedColor(fromRawTagName: "grey") == .gray)
+        #expect(FinderTagColor.recognizedColor(fromRawTagName: "Project_Deliverable") == nil)
+        #expect(FolderGroup.curatedSymbolPalette.count >= 10)
+        #expect(StandardFolderPreset.allCases.count == 4)
+        for preset in StandardFolderPreset.allCases {
+            #expect(!preset.resolvedDirectoryURL().path.isEmpty)
+        }
+    }
+
+    @Test("Phase 5 F-28 ~ F-31: SanitizedWorkspaceProfile strips bookmarkData & prevents /Users/alice2 prefix bug, FolderSource layout overrides backward compatibility, Scratchpad prefs, and FolderSliceURLCommand validation")
+    func phase5WorkspaceProfilePerSourceOverridesScratchpadAndURLCommands() throws {
+        // 1. WorkspaceProfilePortablePath tilde abbreviation & expansion (including /Users/alice vs /Users/alice2 boundary guard!)
+        let aliceHome = "/Users/alice"
+        #expect(WorkspaceProfilePortablePath.abbreviateHomePath("/Users/alice", homeDirectoryPath: aliceHome) == "~")
+        #expect(WorkspaceProfilePortablePath.abbreviateHomePath("/Users/alice/Downloads/Shots", homeDirectoryPath: aliceHome) == "~/Downloads/Shots")
+        #expect(WorkspaceProfilePortablePath.abbreviateHomePath("/Users/alice2/Secrets", homeDirectoryPath: aliceHome) == "/Users/alice2/Secrets")
+        #expect(WorkspaceProfilePortablePath.abbreviateHomePath("/Volumes/SSD/Assets", homeDirectoryPath: aliceHome) == "/Volumes/SSD/Assets")
+
+        #expect(WorkspaceProfilePortablePath.expandTildePath("~", homeDirectoryPath: "/Users/bob") == "/Users/bob")
+        #expect(WorkspaceProfilePortablePath.expandTildePath("~/Downloads/Shots", homeDirectoryPath: "/Users/bob") == "/Users/bob/Downloads/Shots")
+        #expect(WorkspaceProfilePortablePath.expandTildePath("/Volumes/SSD/Assets", homeDirectoryPath: "/Users/bob") == "/Volumes/SSD/Assets")
+
+        // 2. Legacy FolderSource JSON without Phase 5 layout override fields decodes cleanly with nil overrides
+        let legacySourceJSON = """
+        {
+          "bookmark" : {
+            "bookmarkData" : "U0VDUkVUX0JPT0tNQVJLX0JZVEVT",
+            "bookmarkID" : "33333333-3333-3333-3333-333333333333",
+            "isStale" : false,
+            "lastKnownPath" : "/Users/alice/Screenshots",
+            "lastVerifiedAt" : "2026-12-23T08:00:00Z"
+          },
+          "displayName" : "Screenshots",
+          "excludedPatterns" : [ ".DS_Store" ],
+          "id" : "44444444-4444-4444-4444-444444444444",
+          "isDefaultExpanded" : true
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var source = try decoder.decode(FolderSource.self, from: Data(legacySourceJSON.utf8))
+        #expect(source.hasCustomLayoutOverride == false)
+        #expect(source.preferredViewModeOverride == nil)
+        #expect(source.preferredSortFieldOverride == nil)
+        #expect(source.preferredSortAscendingOverride == nil)
+        #expect(source.preferredThumbnailSizeTierOverride == nil)
+
+        // Apply per-source custom view & sort overrides and verify SanitizedWorkspaceProfile strips 100% of bookmarkData
+        source.preferredViewModeOverride = .grid
+        source.preferredSortFieldOverride = .modifiedAt
+        source.preferredSortAscendingOverride = false
+        source.preferredThumbnailSizeTierOverride = .large
+        #expect(source.hasCustomLayoutOverride == true)
+
+        let groupID = UUID()
+        let pinRecord = BookmarkRecord(
+            bookmarkData: Data("SENSITIVE_DEVICE_TOKEN_999".utf8),
+            lastKnownPath: "/Users/alice/Documents/Contract.pdf"
+        )
+        var snap = AppStorageSnapshot.makeDefault()
+        snap.groups = [
+            FolderGroup(
+                id: groupID,
+                name: "创作台",
+                symbolName: "photo.on.rectangle.angled",
+                sortOrder: 0,
+                sources: [source],
+                pinnedItems: [PinnedItem(groupID: groupID, bookmark: pinRecord, customLabel: "Contract.pdf")],
+                preferredViewMode: .list,
+                preferredDockMode: .edgeDrawer(.left)
+            ),
+        ]
+        snap.appContextRules = [
+            AppContextRule(targetBundleID: "com.figma.Desktop", targetAppName: "Figma", targetGroupID: groupID, priority: 8),
+        ]
+
+        let sanitized = SanitizedWorkspaceProfile.fromSnapshot(
+            snap,
+            appMarketingVersion: "1.3.0",
+            homeDirectoryPath: aliceHome
+        )
+        let exportedData = try sanitized.encodePrettyJSON()
+        let exportedJSONText = try #require(String(data: exportedData, encoding: .utf8))
+
+        // Critical privacy invariant: ZERO bookmarkData keys or secret bytes in exported profile JSON!
+        #expect(!exportedJSONText.contains("bookmarkData"))
+        #expect(!exportedJSONText.contains("SENSITIVE_DEVICE_TOKEN_999"))
+        #expect(!exportedJSONText.contains("U0VDUkVUX0JPT0tNQVJLX0JZVEVT"))
+        #expect(!exportedJSONText.contains("/Users/alice/"))
+        #expect(exportedJSONText.contains("~/Screenshots"))
+        #expect(exportedJSONText.contains("~/Documents/Contract.pdf"))
+
+        let decodedProfile = try SanitizedWorkspaceProfile.decode(from: exportedData)
+        #expect(decodedProfile == sanitized)
+        #expect(decodedProfile.groups.first?.sources.first?.preferredViewModeOverride == .grid)
+        #expect(decodedProfile.groups.first?.sources.first?.preferredSortFieldOverride == .modifiedAt)
+        #expect(decodedProfile.groups.first?.sources.first?.preferredSortAscendingOverride == false)
+        #expect(decodedProfile.groups.first?.sources.first?.preferredThumbnailSizeTierOverride == .large)
+
+        source.clearCustomLayoutOverrides()
+        #expect(source.hasCustomLayoutOverride == false)
+
+        // Future profileVersion > 1 throws unsupportedFutureSchema; invalid profileVersion 0 throws decodingCorrupted
+        let futureProfileJSON = Data(#"{"profileVersion": 42}"#.utf8)
+        #expect(throws: StorageError.unsupportedFutureSchema(found: 42, supported: 1)) {
+            _ = try SanitizedWorkspaceProfile.decode(from: futureProfileJSON)
+        }
+        let zeroProfileJSON = Data(#"{"profileVersion": 0}"#.utf8)
+        #expect(throws: StorageError.self) {
+            _ = try SanitizedWorkspaceProfile.decode(from: zeroProfileJSON)
+        }
+
+        // 3. UIPreferencesStore scratchpadImageFormat default & persistence
+        let suiteName = "com.folderslice.tests.phase5prefs.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = UIPreferencesStore(defaults: defaults)
+        #expect(prefs.scratchpadImageFormat == .png)
+        prefs.scratchpadImageFormat = .webp
+        #expect(prefs.scratchpadImageFormat == .webp)
+
+        // 4. FolderSliceURLCommand parser coverage & adversarial input rejection
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://toggle")!) == .toggle)
+        #expect(FolderSliceURLCommand.parse(URL(string: "FOLDERSLICE://SHOW")!) == .show)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://hide")!) == .hide)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://recents")!) == .recents)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://scratchpad")!) == .materializeClipboard)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://group?name=Video%20Assets")!) == .switchGroupByName("Video Assets"))
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://group?index=3")!) == .switchGroupByIndex(3))
+        #expect(
+            FolderSliceURLCommand.parse(
+                URL(string: "folderslice://pin?path=~/Desktop/demo.png&path=/tmp/spec.pdf")!,
+                homeDirectoryPath: "/Users/alice"
+            ) == .pinPaths(["/Users/alice/Desktop/demo.png", URL(fileURLWithPath: "/tmp/spec.pdf").standardizedFileURL.path])
+        )
+        #expect(
+            FolderSliceURLCommand.parse(
+                URL(string: "folderslice://bind-folder?path=~/Downloads")!,
+                homeDirectoryPath: "/Users/alice"
+            ) == .bindFolders(["/Users/alice/Downloads"])
+        )
+
+        // Reject invalid schemes, empty hosts, non-positive group indices, and relative path-traversal attempts
+        #expect(FolderSliceURLCommand.parse(URL(string: "https://folderslice.app/toggle")!) == nil)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://unknown-cmd")!) == nil)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://group?index=0")!) == nil)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://group?index=-2")!) == nil)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://group?name=%20%20")!) == nil)
+        #expect(FolderSliceURLCommand.parse(URL(string: "folderslice://pin?path=../../etc/passwd")!) == nil)
+    }
+
+    @Test("Concurrent L10n.withIsolatedLanguageScope tasks isolate zh-Hans vs en mutations without polluting global preference")
+    func concurrentTaskLocalLanguageIsolation() async {
+        let baselineGlobal = L10n.preference
+        let mismatchCount = await withTaskGroup(of: Int.self) { group in
+            for idx in 0 ..< 24 {
+                let targetPref: AppLanguagePreference = idx.isMultiple(of: 2) ? .zhHans : .en
+                let expectedText = (targetPref == .zhHans) ? "右侧边缘" : "Right Edge"
+                group.addTask {
+                    await L10n.withIsolatedLanguageScope(initial: .system) {
+                        L10n.preference = targetPref
+                        // Yield across cooperative pool to interleave zh-Hans and en tasks
+                        await Task.yield()
+                        try? await Task.sleep(for: .milliseconds(5))
+                        let childObserved = await Task {
+                            ScreenEdge.right.displayName
+                        }.value
+                        return (ScreenEdge.right.displayName == expectedText && childObserved == expectedText) ? 0 : 1
+                    }
+                }
+            }
+            var errors = 0
+            for await item in group {
+                errors += item
+            }
+            return errors
+        }
+        #expect(mismatchCount == 0)
+        #expect(L10n.preference == baselineGlobal)
     }
 }

@@ -2,9 +2,25 @@ import AppKit
 import Darwin
 import FileIndexEngine
 import Foundation
+import ImageIO
 import os
 import StorageSettingsKit
 import UniformTypeIdentifiers
+
+/// Phase 5 F-31：从 macOS 系统服务（`NSServices`）瞬态 IPC 剪贴板同步提取的不可变负载快照，避免 `@objc` 选择子返回后跨异步 `Task` 访问已失效的服务剪贴板。
+public enum ExtractedSystemServicePayload: Sendable, Equatable {
+    case fileURLs([URL])
+    case inMemoryImage(Data)
+    case inMemoryText(String)
+}
+
+/// Phase 5 F-30：剪贴板内容分层探测结果（严格优先识别本地文件 URL，防止将 Finder 文件复制附带的图标位图误判为截图）。
+public enum ClipboardScratchpadInspection: Sendable, Equatable {
+    case copiedFiles([URL])
+    case inMemoryImage(pixelWidth: Int, pixelHeight: Int)
+    case inMemoryText(characterCount: Int)
+    case empty
+}
 
 public enum DropFileAction: String, Sendable, Codable, Equatable {
     case move
@@ -393,10 +409,30 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
         case .outsideApplication:
             return [.copy, .move, .link]
         case .withinApplication:
-            return [.copy, .move]
+            return [.copy, .move, .link]
         @unknown default:
-            return [.copy]
+            return [.copy, .link]
         }
+    }
+
+    /// 协商非破坏性引用型投放动作（如「拖入置顶栏」或「空面板拖入文件夹挂载书签」）：
+    /// 优先返回 `.link`，若外部拖放源仅声明 `.copy` / `.generic` / `.move`（如只读卷、浏览器下载项或第三方应用）则自动回退兼容动作，避免因掩码不相交被 AppKit 拒收。
+    public nonisolated static func negotiateBookmarkOrPinDropOperation(
+        sourceMask: NSDragOperation
+    ) -> NSDragOperation {
+        if sourceMask.contains(.link) {
+            return .link
+        }
+        if sourceMask.contains(.copy) {
+            return .copy
+        }
+        if sourceMask.contains(.generic) {
+            return .generic
+        }
+        if sourceMask.contains(.move) {
+            return .move
+        }
+        return []
     }
 
     /// 按架构不变式 C 生成剪贴板写入器列表：
@@ -563,11 +599,37 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
         )
     }
 
+    /// 诊断与单元测试探针：记录最近一次 `commitDrop` 实际执行磁盘 I/O 时是否位于主线程（实例级可选探针初始为 `nil`，彻底消除跨 Suite 静态共享与默认 `false` 假阳性）。
+    private let instanceCommitThreadLock = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    public nonisolated var lastCommitDropThreadWasMain: Bool? {
+        instanceCommitThreadLock.withLock { $0 }
+    }
+
+    private nonisolated static let lastCommitOnMainThreadLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    public nonisolated static var lastCommitDropExecutedOnMainThread: Bool {
+        lastCommitOnMainThreadLock.withLock { $0 }
+    }
+
     public func commitDrop(
         plan: DropOperationPlan,
         policy: ConflictResolutionPolicy
     ) async throws -> [URL] {
-        let fileManager = FileManager.default
+        let probeLock = instanceCommitThreadLock
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.performCommitDropOffMainActor(plan: plan, policy: policy, instanceProbeLock: probeLock)
+        }.value
+    }
+
+    private nonisolated static func performCommitDropOffMainActor(
+        plan: DropOperationPlan,
+        policy: ConflictResolutionPolicy,
+        instanceProbeLock: OSAllocatedUnfairLock<Bool?>
+    ) throws -> [URL] {
+        let onMain = (pthread_main_np() != 0)
+        instanceProbeLock.withLock { $0 = onMain }
+        lastCommitOnMainThreadLock.withLock { $0 = onMain }
+
+        let fileManager = FileManager()
         guard fileManager.isWritableFile(atPath: plan.destinationFolder.path) else {
             throw DragDropError.destinationNotWritable(plan.destinationFolder)
         }
@@ -579,6 +641,7 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
         var producedURLs: [URL] = []
         let destPath = plan.destinationFolder.standardizedFileURL.path
         for sourceURL in plan.sourceURLs {
+            try Task.checkCancellation()
             let standardizedSource = sourceURL.standardizedFileURL
             let srcPath = standardizedSource.path
             let srcPrefix = srcPath.hasSuffix("/") ? srcPath : srcPath + "/"
@@ -622,8 +685,15 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
     }
 
     public func moveToTrash(urls: [URL]) async throws {
-        let fileManager = FileManager.default
+        try await Task.detached(priority: .userInitiated) {
+            try Self.performMoveToTrashOffMainActor(urls: urls)
+        }.value
+    }
+
+    private nonisolated static func performMoveToTrashOffMainActor(urls: [URL]) throws {
+        let fileManager = FileManager()
         for url in urls {
+            try Task.checkCancellation()
             do {
                 try fileManager.trashItem(at: url, resultingItemURL: nil)
             } catch {
@@ -684,6 +754,329 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
         return targetURL
     }
 
+    // MARK: - Phase 4 F-26: In-Place Duplicate (⌘D), Finder Color Tags Read/Write & Native File Clipboard (⌘C / ⌘V / ⌥⌘V)
+
+    /// 在原文件所在目录创建不冲突副本（`⌘D`），支持单文件、多文件、文件夹及 Package 包。
+    public func duplicateItems(at urls: [URL]) throws -> [URL] {
+        try Self.performDuplicateItems(at: urls, checkCancellation: false)
+    }
+
+    /// 在后台脱离 `@MainActor` 执行文件/目录深拷贝创建副本，防止大体积视频或多文件目录阻塞主线程 UI 与动画。
+    public nonisolated func duplicateItemsAsync(at urls: [URL]) async throws -> [URL] {
+        try await Task.detached(priority: .userInitiated) {
+            try Self.performDuplicateItems(at: urls, checkCancellation: true)
+        }.value
+    }
+
+    private nonisolated static func performDuplicateItems(
+        at urls: [URL],
+        checkCancellation: Bool
+    ) throws -> [URL] {
+        let fileManager = FileManager.default
+        var duplicatedURLs: [URL] = []
+        for rawURL in urls {
+            if checkCancellation {
+                try Task.checkCancellation()
+            }
+            let source = rawURL.standardizedFileURL
+            guard fileManager.fileExists(atPath: source.path) else { continue }
+            let parentDir = source.deletingLastPathComponent()
+            guard fileManager.isWritableFile(atPath: parentDir.path) else {
+                throw DragDropError.destinationNotWritable(parentDir)
+            }
+            let targetURL = Self.uniqueNonCollidingURL(for: source, fileManager: fileManager)
+            try fileManager.copyItem(at: source, to: targetURL)
+            duplicatedURLs.append(targetURL.standardizedFileURL)
+        }
+        return duplicatedURLs
+    }
+
+    /// 从磁盘实时读取单个本地 URL 的完整原始 Finder 标签字符串列表（主动清理传入 URL 的底层 `NSURL` 资源缓存，杜绝跨引用旧缓存误读）。
+    public nonisolated static func readAllFinderTagNames(at url: URL) -> [String] {
+        (url as NSURL).removeCachedResourceValue(forKey: .tagNamesKey)
+        let freshNSURL = NSURL(fileURLWithPath: url.standardizedFileURL.path)
+        freshNSURL.removeCachedResourceValue(forKey: .tagNamesKey)
+        var rawObj: AnyObject?
+        _ = try? freshNSURL.getResourceValue(&rawObj, forKey: .tagNamesKey)
+        return (rawObj as? [String]) ?? []
+    }
+
+    /// 读取单个本地 URL 当前的 Finder 颜色标签列表（与 Finder `NSURLTagNamesKey` 实时同步）。
+    public nonisolated static func readFinderTagColors(at url: URL) -> [FinderTagColor] {
+        let names = readAllFinderTagNames(at: url)
+        guard !names.isEmpty else { return [] }
+        var result: [FinderTagColor] = []
+        for name in names {
+            if let recognized = FinderTagColor.recognizedColor(fromRawTagName: name),
+               !result.contains(recognized)
+            {
+                result.append(recognized)
+            }
+        }
+        return result
+    }
+
+    /// 切换一组文件/文件夹的 Finder 颜色标签（若全量已含该色标则移除，否则补齐；完整保留用户自定义非颜色文字标签）。
+    /// 返回 `true` 表示本次为添加标签，`false` 表示本次为移除标签。
+    @discardableResult
+    public func toggleFinderTagColor(_ color: FinderTagColor, on urls: [URL]) throws -> Bool {
+        let validURLs = urls.filter { FileManager.default.fileExists(atPath: $0.standardizedFileURL.path) }
+        guard !validURLs.isEmpty else { return false }
+
+        let allAlreadyHaveColor = validURLs.allSatisfy { Self.readFinderTagColors(at: $0).contains(color) }
+        let shouldAdd = !allAlreadyHaveColor
+
+        for rawURL in validURLs {
+            let existingTags = Self.readAllFinderTagNames(at: rawURL)
+
+            var updatedTags: [String] = []
+            var didIncludeTargetColor = false
+            for tag in existingTags {
+                if let recognized = FinderTagColor.recognizedColor(fromRawTagName: tag) {
+                    if recognized == color {
+                        if shouldAdd && !didIncludeTargetColor {
+                            updatedTags.append(tag)
+                            didIncludeTargetColor = true
+                        }
+                        // 若 !shouldAdd 则跳过以移除该颜色
+                    } else {
+                        updatedTags.append(tag)
+                    }
+                } else {
+                    // 保留自定义非颜色 Finder 标签
+                    updatedTags.append(tag)
+                }
+            }
+            if shouldAdd && !didIncludeTargetColor {
+                updatedTags.append(color.canonicalFinderTagName)
+            }
+
+            let freshNSURL = NSURL(fileURLWithPath: rawURL.standardizedFileURL.path)
+            try freshNSURL.setResourceValue(updatedTags as NSArray, forKey: .tagNamesKey)
+            freshNSURL.removeCachedResourceValue(forKey: .tagNamesKey)
+            (rawURL as NSURL).removeCachedResourceValue(forKey: .tagNamesKey)
+        }
+        return shouldAdd
+    }
+
+    /// 清除一组文件/文件夹上的全部 7 种标准颜色标签（保留用户自定义非颜色文字标签）。
+    public func clearFinderTagColors(on urls: [URL]) throws {
+        let validURLs = urls.filter { FileManager.default.fileExists(atPath: $0.standardizedFileURL.path) }
+        for rawURL in validURLs {
+            let existingTags = Self.readAllFinderTagNames(at: rawURL)
+            let customOnly = existingTags.filter { FinderTagColor.recognizedColor(fromRawTagName: $0) == nil }
+            let freshNSURL = NSURL(fileURLWithPath: rawURL.standardizedFileURL.path)
+            try freshNSURL.setResourceValue(customOnly as NSArray, forKey: .tagNamesKey)
+            freshNSURL.removeCachedResourceValue(forKey: .tagNamesKey)
+            (rawURL as NSURL).removeCachedResourceValue(forKey: .tagNamesKey)
+        }
+    }
+
+    /// 将本地实体文件 URL 写入剪贴板（`public.file-url`），可直接跨应用粘贴至 Finder / 微信 / Slack / Keynote 或在面板其他目录粘贴。
+    @discardableResult
+    public func copyFileURLs(_ urls: [URL], to pasteboard: NSPasteboard = .general) -> Int {
+        var seen = Set<String>()
+        var nsURLs: [NSURL] = []
+        for rawURL in urls {
+            let standardized = rawURL.standardizedFileURL
+            guard FileManager.default.fileExists(atPath: standardized.path),
+                  seen.insert(standardized.path).inserted
+            else {
+                continue
+            }
+            nsURLs.append(standardized as NSURL)
+        }
+        guard !nsURLs.isEmpty else { return 0 }
+        pasteboard.clearContents()
+        let ok = pasteboard.writeObjects(nsURLs)
+        return ok ? nsURLs.count : 0
+    }
+
+    /// 从剪贴板读取有效的本地文件 URL 列表（供 `⌘V` 粘贴副本与 `⌥⌘V` 移动项目使用）。
+    public func readFileURLs(from pasteboard: NSPasteboard = .general) -> [URL] {
+        let classes: [AnyClass] = [NSURL.self]
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let rawURLs = pasteboard.readObjects(forClasses: classes, options: options) as? [URL] else {
+            return []
+        }
+        var seen = Set<String>()
+        var valid: [URL] = []
+        for raw in rawURLs {
+            let standardized = raw.standardizedFileURL
+            if FileManager.default.fileExists(atPath: standardized.path),
+               seen.insert(standardized.path).inserted
+            {
+                valid.append(standardized)
+            }
+        }
+        return valid
+    }
+
+    // MARK: - Phase 5 F-30: Clipboard Scratchpad Inspection & Payload Extraction
+
+    /// 分层探测当前剪贴板负载：
+    /// 1. 若存在有效本地文件 URL（`public.file-url`），返回 `.copiedFiles`（避免将 Finder 附带的文件图标 TIFF 误识别为截图）；
+    /// 2. 否则若存在内存位图（如 `⌘⌃⇧4` 截图、Safari/Preview/Figma 复制的图片），仅解析头部返回像素尺寸 `.inMemoryImage`；
+    /// 3. 否则若存在非空纯文本片段，返回 `.inMemoryText`；
+    /// 4. 否则返回 `.empty`。
+    public func inspectClipboard(from pasteboard: NSPasteboard = .general) -> ClipboardScratchpadInspection {
+        let fileURLs = readFileURLs(from: pasteboard)
+        if !fileURLs.isEmpty {
+            return .copiedFiles(fileURLs)
+        }
+
+        if let rawImageData = extractInMemoryImageData(from: pasteboard),
+           let dimensions = Self.probeImageHeaderDimensions(from: rawImageData)
+        {
+            return .inMemoryImage(pixelWidth: dimensions.width, pixelHeight: dimensions.height)
+        }
+
+        if let text = extractInMemoryText(from: pasteboard) {
+            return .inMemoryText(characterCount: text.count)
+        }
+
+        return .empty
+    }
+
+    /// 提取剪贴板中的纯内存图片字节（当且仅当剪贴板中不含本地实体文件 URL 时有效）。
+    public func extractInMemoryImageData(from pasteboard: NSPasteboard = .general) -> Data? {
+        guard readFileURLs(from: pasteboard).isEmpty else {
+            return nil
+        }
+
+        let candidateTypes: [NSPasteboard.PasteboardType] = [
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+            NSPasteboard.PasteboardType(UTType.heic.identifier),
+            NSPasteboard.PasteboardType(UTType.webP.identifier),
+            NSPasteboard.PasteboardType(UTType.gif.identifier),
+            NSPasteboard.PasteboardType(UTType.bmp.identifier),
+        ]
+
+        for type in candidateTypes {
+            if let data = pasteboard.data(forType: type),
+               !data.isEmpty,
+               Self.probeImageHeaderDimensions(from: data) != nil
+            {
+                return data
+            }
+        }
+
+        if let nsImage = NSImage(pasteboard: pasteboard),
+           let tiffData = nsImage.tiffRepresentation,
+           !tiffData.isEmpty,
+           Self.probeImageHeaderDimensions(from: tiffData) != nil
+        {
+            return tiffData
+        }
+        return nil
+    }
+
+    /// 提取剪贴板中的非空纯文本内容（当且仅当剪贴板中不含本地实体文件 URL 时有效；兼容现代 UTI 与经典 Cocoa `NSStringPboardType`）。
+    public func extractInMemoryText(from pasteboard: NSPasteboard = .general) -> String? {
+        guard readFileURLs(from: pasteboard).isEmpty else {
+            return nil
+        }
+        let raw = pasteboard.string(forType: .string)
+            ?? pasteboard.string(forType: NSPasteboard.PasteboardType(UTType.plainText.identifier))
+            ?? pasteboard.string(forType: NSPasteboard.PasteboardType("NSStringPboardType"))
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    /// 当剪贴板同时携带内存预览位图与纯文本（如从 Numbers / Excel / Keynote / Safari 复制单元格或富文本块）时，返回伴随纯文本字符数，使贴纸槽菜单可同时暴露「落盘为图片」与「落盘为文本」选项。
+    public func extractCompanionTextCharacterCount(from pasteboard: NSPasteboard = .general) -> Int? {
+        guard case .inMemoryImage = inspectClipboard(from: pasteboard),
+              let text = extractInMemoryText(from: pasteboard)
+        else {
+            return nil
+        }
+        return text.count
+    }
+
+    /// 供 `NSServices` `@objc` 入口在同步返回 AppKit 前一次性提取剪贴板快照（杜绝异步 `Task` 延迟读取瞬态服务剪贴板）。
+    public func extractSystemServicePayload(
+        from pasteboard: NSPasteboard,
+        requiresFileURLs: Bool = false
+    ) -> ExtractedSystemServicePayload? {
+        let urls = readFileURLs(from: pasteboard)
+        if !urls.isEmpty {
+            return .fileURLs(urls)
+        }
+        guard !requiresFileURLs else {
+            return nil
+        }
+        if let imageData = extractInMemoryImageData(from: pasteboard) {
+            return .inMemoryImage(imageData)
+        }
+        if let text = extractInMemoryText(from: pasteboard) {
+            return .inMemoryText(text)
+        }
+        return nil
+    }
+
+    /// 脱离 `@MainActor` 在后台将剪贴板文本片段原子写入不重名的 `.md` 或 `.txt` 文件。
+    public nonisolated func writeTextScratchpadFileAsync(
+        text: String,
+        to destinationDirectory: URL,
+        baseFileName: String,
+        fileExtension: String
+    ) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let fileManager = FileManager()
+            let standardizedDir = destinationDirectory.standardizedFileURL
+            guard fileManager.isWritableFile(atPath: standardizedDir.path) else {
+                throw DragDropError.destinationNotWritable(standardizedDir)
+            }
+
+            let cleanBase = baseFileName
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+            let effectiveBase = (cleanBase.isEmpty || cleanBase == "." || cleanBase == "..")
+                ? "Clipboard_Note"
+                : cleanBase
+            let cleanExt = fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            let initialName = cleanExt.isEmpty ? effectiveBase : "\(effectiveBase).\(cleanExt)"
+            var finalURL = standardizedDir.appendingPathComponent(initialName)
+            if fileManager.fileExists(atPath: finalURL.path) {
+                finalURL = Self.uniqueNonCollidingURL(for: finalURL, fileManager: fileManager)
+            }
+
+            let tempURL = standardizedDir.appendingPathComponent(".\(UUID().uuidString).part.\(cleanExt.isEmpty ? "txt" : cleanExt)")
+            defer {
+                try? fileManager.removeItem(at: tempURL)
+            }
+            try Data(text.utf8).write(to: tempURL, options: .atomic)
+            try Task.checkCancellation()
+            try fileManager.moveItem(at: tempURL, to: finalURL)
+            return finalURL.standardizedFileURL
+        }.value
+    }
+
+    private nonisolated static func probeImageHeaderDimensions(from data: Data) -> (width: Int, height: Int)? {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary),
+              CGImageSourceGetCount(src) > 0
+        else {
+            return nil
+        }
+        let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, opts as CFDictionary) as? [CFString: Any]) ?? [:]
+        let w = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        if w > 0 && h > 0 {
+            return (w, h)
+        }
+        if let img = CGImageSourceCreateImageAtIndex(src, 0, opts as CFDictionary), img.width > 0, img.height > 0 {
+            return (img.width, img.height)
+        }
+        return nil
+    }
+
     public static func escapedShellPath(for url: URL) -> String {
         let raw = url.standardizedFileURL.path
         guard !raw.isEmpty else { return "''" }
@@ -731,7 +1124,7 @@ public final class DragDropCoordinator: NSObject, DragDropCoordinating, NSDraggi
         }
     }
 
-    public static func uniqueNonCollidingURL(for proposedURL: URL, fileManager: FileManager = .default) -> URL {
+    public nonisolated static func uniqueNonCollidingURL(for proposedURL: URL, fileManager: FileManager = .default) -> URL {
         let directory = proposedURL.deletingLastPathComponent()
         let ext = proposedURL.pathExtension
         let baseName = proposedURL.deletingPathExtension().lastPathComponent
