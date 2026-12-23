@@ -1,6 +1,6 @@
 # Phase 5 产品与工程深潜演进报告（v1.3.0 — 跨设备配置迁移、每目录独立视图记忆、剪贴板贴纸槽与系统生态联动版）
 
-> **角色视角**：Folder Slice（文件夹夹）产品负责人 & 原生架构演进主理  
+> **角色视角**：Folder Slice（边匣）产品负责人 & 原生架构演进主理  
 > **当前版本基线**：`v1.3.0`（Build `1300`，最低系统 `macOS 14.0+`，Swift 6 `SWIFT_STRICT_CONCURRENCY = complete`）  
 > **关联文档**：[返回总览 (README)](../README.md) ｜ [产品与 UX 规划](./01-product-and-ux.md) ｜ [开发路线图与里程碑](./04-roadmap-and-milestones.md) ｜ [Phase 4 演进记录](./07-phase4-product-evolution.md)
 
@@ -15,7 +15,7 @@
 | **`F-28`** | **多台 Mac（如工作室台式机 + 随身 MacBook）换机或同步工作台配置困难，直接拷贝 `config.v1.json` 含设备绑定的二进制 `bookmarkData` 且暴露本机用户名路径**：<br>重度用户配置好十几个分组图标、停靠槽位、快捷键与 `Bundle ID` 自动切组规则后，换机不得不从零重配。 | **跨设备脱敏工作台方案导入/导出（`SanitizedWorkspaceProfile`）**：导出 JSON 自动 100% 剥离二进制 `bookmarkData` 并将用户主目录路径脱敏为 `~/...` 可移植提示；支持「合并追加（自动防 UUID 冲突重映射）」与「覆盖替换」两种导入模式，本机同名目录自动无感重绑安全书签，缺失目录标记为一键重定位状态。 |
 | **`F-29`** | **同一分组下不同目录需要截然不同的浏览视图与排序（如「截图」需大图网格 + 按修改时间倒序，而「代码文档」需紧凑列表 + 按名称正序）**：<br>此前切换排序或列表/网格视图会改写全局状态，来回切目录胶囊时被迫反复手动调整排序。 | **按目录独立记忆排序、视图模式与缩略图尺寸（Per-Source View & Sort Memory）**：`FolderSource` 新增向后兼容的可选覆写字段；用户在具体目录调整视图/缩略图/排序时自动按目录独立记忆并跨重启与配置方案迁移保留，目录胶囊与排序菜单提供自定义标识及一键恢复默认入口。 |
 | **`F-30`** | **`⌘⌃⇧4` 刚截到剪贴板的内存截图、Safari 复制的图片或临时文本片段无法直接拖入目标软件**：<br>用户以前必须打开「预览 -> 新建自剪贴板 -> 存储到桌面 -> 打开 Finder 拖出」，桌面很快堆满一次性截图。 | **剪贴板临时贴纸槽（Clipboard Scratchpad）与智能 `⌘V` 离线落盘**：智能分层识别剪贴板负载（严格优先识别本地文件 URL，杜绝将 Finder 复制文件附带的图标位图误判为截图）；支持在面板直接按 `⌘V` 或点击工具栏贴纸槽按钮将内存截图/图片 100% 离线落盘为 `.png` / `.webp`（RFC 9649 VP8L）/ `.jpg`，或将剪贴板文本落盘为 `.md` / `.txt` 并自动选中供即刻拖出。 |
-| **`F-31`** | **在 Finder / Safari / 预览中选中文件或使用 Raycast / Apple Shortcuts 时缺少直达「文件夹夹」的系统级入口**：<br>用户希望在 Finder 右键「服务」直接把文件钉入当前置顶栏，或用快捷键脚本直接唤醒特定分组。 | **macOS 原生系统「服务 (`NSServices`)」与 `folderslice://` 自动化 URL Scheme**：内置「固定到文件夹夹置顶栏」「挂载目录到文件夹夹」「保存到文件夹夹贴纸槽」三项系统服务，以及支持冷启动排队的 `folderslice://` 协议路由（`toggle`/`show`/`hide`/`recents`/`group`/`pin`/`bind-folder`/`scratchpad`）。 |
+| **`F-31`** | **在 Finder / Safari / 预览中选中文件或使用 Raycast / Apple Shortcuts 时缺少直达「边匣」的系统级入口**：<br>用户希望在 Finder 右键「服务」直接把文件钉入当前置顶栏，或用快捷键脚本直接唤醒特定分组。 | **macOS 原生系统「服务 (`NSServices`)」与 `folderslice://` 自动化 URL Scheme**：内置「固定到边匣置顶栏」「挂载目录到边匣」「保存到边匣贴纸槽」三项系统服务，以及支持冷启动排队的 `folderslice://` 协议路由（`toggle`/`show`/`hide`/`recents`/`group`/`pin`/`bind-folder`/`scratchpad`）。 |
 | **工程收口** | 1. `DragDropCoordinator.commitDrop` 与 `moveToTrash` 大文件复制/移动仍在 `@MainActor` 执行；<br>2. `AppIcon.appiconset` 缺少正式 macOS 应用图标资源；<br>3. 仓库缺少 `.github/workflows` 自动化 CI 门禁。 | 1. `commitDrop` 与 `moveToTrash` 全量迁出 `@MainActor` 至后台 `Task.detached` 独立 `FileManager` 执行并支持 `Task.checkCancellation()`；<br>2. 交付符合 Apple HIG 规范的 10 尺寸 macOS 连续超椭圆应用图标（编译生成 `AppIcon.icns` 并纳入发布审计脚本）；<br>3. 建立 `.github/workflows/ci.yml`（`macos-15` 双轨 Swift 6 严格并发测试 + Release DMG & Gatekeeper 审计）。 |
 
 ---
@@ -47,9 +47,9 @@
 
 ### 2.4 `F-31`：macOS 系统「服务 (`NSServices`)」与 `folderslice://` URL Scheme（`StorageSettingsKit` / `AppCore` / `Info.plist`）
 - **Finder / Safari / Preview 系统服务直达（`FolderSliceSystemServiceProvider`）**：
-  - `固定到文件夹夹置顶栏 (Pin to Folder Slice)`：将 Finder 选中的任意文件/目录/封装包直接固定至当前激活分组置顶栏；
-  - `挂载目录到文件夹夹 (Add Folder to Folder Slice)`：将 Finder 选中的文件夹直接绑定为当前分组目录来源；
-  - `保存到文件夹夹贴纸槽 (Save to Folder Slice Scratchpad)`：将选中的图片或文本直接落盘至当前浏览目录（在 `@objc` 服务边界同步提取剪贴板负载快照并内置冷启动 `bootstrap()` 前排队保护，绝不污染或覆盖既有工作台配置）。
+  - `固定到边匣置顶栏 (Pin to Folder Slice)`：将 Finder 选中的任意文件/目录/封装包直接固定至当前激活分组置顶栏；
+  - `挂载目录到边匣 (Add Folder to Folder Slice)`：将 Finder 选中的文件夹直接绑定为当前分组目录来源；
+  - `保存到边匣贴纸槽 (Save to Folder Slice Scratchpad)`：将选中的图片或文本直接落盘至当前浏览目录（在 `@objc` 服务边界同步提取剪贴板负载快照并内置冷启动 `bootstrap()` 前排队保护，绝不污染或覆盖既有工作台配置）。
 - **`folderslice://` 本地自动化协议（支持 Raycast / Alfred / Apple Shortcuts / CLI）**：
   - 支持 `folderslice://toggle`、`folderslice://show`、`folderslice://hide`、`folderslice://recents`、`folderslice://scratchpad`、`folderslice://group?name=...`、`folderslice://group?index=1..N`、`folderslice://pin?path=...`、`folderslice://bind-folder?path=...`；
   - 内置冷启动 URL 队列缓冲（等待 `AppCoordinator.bootstrap()` 完成后自动回放）与相对路径穿越拦截（拒绝 `../../` 等非绝对/非 `~/` 路径）。

@@ -35,15 +35,15 @@ public final class StatusBarController: NSObject {
         if let button = item.button {
             let image = NSImage(
                 systemSymbolName: "folder.badge.gearshape",
-                accessibilityDescription: L10n.tr("文件夹夹 (Folder Slice)", "Folder Slice")
+                accessibilityDescription: L10n.tr("边匣 (Folder Slice)", "Folder Slice")
             )
             image?.isTemplate = true
             button.image = image
             button.toolTip = L10n.tr(
-                "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)",
+                "边匣 (左键切换面板 · 右键菜单 · ⌥Space)",
                 "Folder Slice (Click to toggle panel · Right-click menu · ⌥Space)"
             )
-            button.setAccessibilityLabel(L10n.tr("文件夹夹菜单栏按钮", "Folder Slice Status Bar Item"))
+            button.setAccessibilityLabel(L10n.tr("边匣菜单栏按钮", "Folder Slice Status Bar Item"))
             button.target = self
             button.action = #selector(handleStatusButtonAction(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -90,11 +90,24 @@ public final class StatusBarController: NSObject {
             inputStatusTitle = L10n.tr("⚪️ 边缘监听未开启 (当前可用 \(mainHotKeyDisplay))", "⚪️ Edge Wake Off (\(mainHotKeyDisplay) Available)")
         }
         #endif
+        statusItem?.button?.image?.accessibilityDescription = L10n.tr("边匣 (Folder Slice)", "Folder Slice")
         statusItem?.button?.toolTip = L10n.tr(
-            "文件夹夹 (左键切换面板 · 右键菜单 · \(mainHotKeyDisplay))",
+            "边匣 (左键切换面板 · 右键菜单 · \(mainHotKeyDisplay))",
             "Folder Slice (Click to toggle panel · Right-click menu · \(mainHotKeyDisplay))"
         )
-        statusItem?.button?.setAccessibilityLabel(L10n.tr("文件夹夹菜单栏按钮", "Folder Slice Status Bar Item"))
+        statusItem?.button?.setAccessibilityLabel(L10n.tr("边匣菜单栏按钮", "Folder Slice Status Bar Item"))
+    }
+
+    public var currentToolTipForTesting: String? {
+        statusItem?.button?.toolTip
+    }
+
+    public var currentAccessibilityLabelForTesting: String? {
+        statusItem?.button?.accessibilityLabel()
+    }
+
+    public var currentImageAccessibilityDescriptionForTesting: String? {
+        statusItem?.button?.image?.accessibilityDescription
     }
 
     public func flashHighlightBriefly() {
@@ -210,7 +223,7 @@ public final class StatusBarController: NSObject {
         contextMenu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: L10n.tr("退出文件夹夹", "Quit Folder Slice"),
+            title: L10n.tr("退出边匣", "Quit Folder Slice"),
             action: #selector(menuQuit),
             keyEquivalent: "q"
         )
@@ -284,7 +297,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private static var localizedWindowTitle: String {
         L10n.tr(
-            "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)",
+            "边匣 (Folder Slice) — 偏好设置 (v1.3)",
             "Folder Slice — Preferences (v1.3)"
         )
     }
@@ -458,7 +471,7 @@ struct SettingsAndOnboardingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(
-                    L10n.tr("欢迎使用「文件夹夹」— 3 步快速开始（支持随时跳过）", "Welcome to Folder Slice — 3-Step Quick Start (Skippable)"),
+                    L10n.tr("欢迎使用「边匣」— 3 步快速开始（支持随时跳过）", "Welcome to Folder Slice — 3-Step Quick Start (Skippable)"),
                     systemImage: "sparkles"
                 )
                     .font(.system(size: 13, weight: .semibold))

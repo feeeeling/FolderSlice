@@ -135,6 +135,7 @@ public final class PanelWindowController: PanelWindowControlling {
     private var currentDockMode: PanelDockMode = .edgeDrawer(.right)
     private var underlyingUnpinnedDockMode: PanelDockMode = .edgeDrawer(.right)
     nonisolated(unsafe) private var screenParametersObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var languageDidChangeObserver: NSObjectProtocol?
 
     public var isVisible: Bool {
         slicePanel?.isVisible ?? false
@@ -181,11 +182,30 @@ public final class PanelWindowController: PanelWindowControlling {
                 self?.handleSystemScreenParametersChanged()
             }
         }
+
+        self.languageDidChangeObserver = NotificationCenter.default.addObserver(
+            forName: L10n.languageDidChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.refreshLocalizedMetadata()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.refreshLocalizedMetadata()
+                }
+            }
+        }
     }
 
     deinit {
         if let screenParametersObserver {
             NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
+        if let languageDidChangeObserver {
+            NotificationCenter.default.removeObserver(languageDidChangeObserver)
         }
     }
 
@@ -253,7 +273,7 @@ public final class PanelWindowController: PanelWindowControlling {
         model.renamingNodeID = nil
         focusMode = .passiveNonActivating
         panel.allowKeyFocus = false
-        panel.setAccessibilityLabel(L10n.tr("文件夹夹悬浮工作台", "Folder Slice Floating Workspace"))
+        panel.setAccessibilityLabel(L10n.tr("边匣悬浮工作台", "Folder Slice Floating Workspace"))
         model.bumpClipboardInspectionRevision()
         panel.orderFrontRegardless()
 
@@ -401,6 +421,14 @@ public final class PanelWindowController: PanelWindowControlling {
             isMainPanelVisible: isVisible,
             targetVisibleFrame: targetVisibleFrame
         )
+    }
+
+    public func refreshLocalizedMetadata() {
+        slicePanel?.setAccessibilityLabel(L10n.tr("边匣悬浮工作台", "Folder Slice Floating Workspace"))
+        quickJumpController.refreshLocalizedAccessibility()
+        if !multiSlotHandleController.activeHandleGroupIDs.isEmpty {
+            syncMultiSlotHandles()
+        }
     }
 
     /// 外接显示器热拔插 / 主屏切换 / 混合 DPI 变更时的安全几何迁移（E-02 / F-13）。
@@ -2746,7 +2774,7 @@ struct SlicePanelRootView: View {
                 .foregroundStyle(.primary)
                 .accessibilityHidden(true)
 
-            Text(L10n.tr("文件夹夹", "Folder Slice"))
+            Text(L10n.tr("边匣", "Folder Slice"))
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
 

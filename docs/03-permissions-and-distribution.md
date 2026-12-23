@@ -1,6 +1,6 @@
-# 文件夹夹 (Folder Slice) — 系统权限、安全隐私与分发策略
+# 边匣 (Folder Slice) — 系统权限、安全隐私与分发策略
 
-> 本文档定义「文件夹夹（Folder Slice，工程命名空间 `FolderSlice`，Bundle ID `com.folderslice.app`，最低部署目标 `macOS 14.0`）」的分发轨道决策、App Sandbox 权衡、TCC（Transparency, Consent, and Control）权限全景矩阵、权限引导与运行期撤权降级机制、`Info.plist` / `FolderSlice.entitlements` 蓝图，以及本地优先隐私保护架构。
+> 本文档定义「边匣（Folder Slice，工程命名空间 `FolderSlice`，Bundle ID `com.folderslice.app`，最低部署目标 `macOS 14.0`）」的分发轨道决策、App Sandbox 权衡、TCC（Transparency, Consent, and Control）权限全景矩阵、权限引导与运行期撤权降级机制、`Info.plist` / `FolderSlice.entitlements` 蓝图，以及本地优先隐私保护架构。
 >
 > 关联文档：
 > - 项目总览与术语索引：[README](../README.md)
@@ -15,7 +15,7 @@
 
 ### 1.1 架构决策摘要
 
-「文件夹夹（Folder Slice）」的核心产品价值在于**零切换打断心流的瞬时全局呼出、屏幕边缘热区感知、拖拽文件至边缘唤醒（`DragToEdgeWake`）、以及高频跨目录无摩擦检索与外部应用拖拽投递**。这些能力高度依赖系统级全局事件监听与灵活的本地文件系统访问，与 macOS App Sandbox（Mac App Store 强制要求）存在根本性的机制冲突。
+「边匣（Folder Slice）」的核心产品价值在于**零切换打断心流的瞬时全局呼出、屏幕边缘热区感知、拖拽文件至边缘唤醒（`DragToEdgeWake`）、以及高频跨目录无摩擦检索与外部应用拖拽投递**。这些能力高度依赖系统级全局事件监听与灵活的本地文件系统访问，与 macOS App Sandbox（Mac App Store 强制要求）存在根本性的机制冲突。
 
 因此，本项目明确确立如下双轨决策：
 1. **主推荐发布轨道（Primary Track — v1.0 公开发布 / Direct DMG）**：
@@ -30,7 +30,7 @@
 
 | 评估维度 | 主轨道：Direct Distribution（Non-Sandboxed + Developer ID + Hardened Runtime + Notarization + Sparkle 2） | 次级评估轨道：Mac App Store（App Sandbox / MAS Lite 分支） | 工程影响与决策结论 |
 | :--- | :--- | :--- | :--- |
-| **全局边缘悬停与轻扫（`CGEventTap` `.listenOnly`）** | 完全支持。在获得 **Input Monitoring** 授权后，`TriggerEngine` 可通过 `CGEvent.tapCreate(..., options: .listenOnly)` 实时观测 `.mouseMoved` 坐标，结合多屏外边缘几何拓扑与 150ms 驻留滞后精准唤出面板。 | **被沙盒阻断 / 极度受限**。App Sandbox 下无法可靠建立系统级全局 `CGEventTap` 监听其它应用之上的任意屏幕坐标鼠标轨迹，且常驻监听所有指针坐标极易触发审核驳回。 | **决定性差异**。失去边缘悬停即失去「文件夹夹」最核心的瞬时手势心智，必须选 Direct Track。 |
+| **全局边缘悬停与轻扫（`CGEventTap` `.listenOnly`）** | 完全支持。在获得 **Input Monitoring** 授权后，`TriggerEngine` 可通过 `CGEvent.tapCreate(..., options: .listenOnly)` 实时观测 `.mouseMoved` 坐标，结合多屏外边缘几何拓扑与 150ms 驻留滞后精准唤出面板。 | **被沙盒阻断 / 极度受限**。App Sandbox 下无法可靠建立系统级全局 `CGEventTap` 监听其它应用之上的任意屏幕坐标鼠标轨迹，且常驻监听所有指针坐标极易触发审核驳回。 | **决定性差异**。失去边缘悬停即失去「边匣」最核心的瞬时手势心智，必须选 Direct Track。 |
 | **拖拽文件至屏幕边缘唤醒（`DragToEdgeWake`）** | 完全支持。基于 `.listenOnly` 监听 `.leftMouseDragged` 事件与鼠标拖拽态位置，当用户在 Finder 或桌面拖起文件触碰屏幕边缘热区时立即滑出目标面板。 | **不可用**。沙盒应用无法感知用户正在 Finder 或桌面中执行的全局左键拖拽状态与实时屏幕坐标，导致拖拽唤醒无法触发。 | **决定性差异**。`DragToEdgeWake` 是高频投递核心路径，Direct Track 唯一可实现。 |
 | **中键拦截 / 双击修饰键 / Quick Jump 拦截** | 支持。当用户开启进阶拦截触发器时，按需申请 **Accessibility** 并以 `CGEvent.tapCreate(..., options: .defaultTap)` 拦截并吞掉原始按键事件，防止误触宿主应用功能。 | **禁止**。App Sandbox 明确禁止进程申请并使用 Accessibility 全局事件注入/吞并其他前台应用的输入事件（仅特殊辅助工具例外）。 | Direct Track 可按需提供完整效率触发矩阵；MAS Lite 必须裁剪。 |
 | **目录访问摩擦与路径覆盖** | **低摩擦 + 最小权限**。首次通过 `NSOpenPanel` 添加目录并持久化 Security-Scoped Bookmark；系统对 `Desktop`/`Documents`/`Downloads`/外置卷仅在首次访问时弹出一次 TCC 提示；支持符号链接解析与多级子目录快速枚举。 | **高摩擦且受边界封锁**。强制要求 `com.apple.security.files.user-selected.read-write`；符号链接若指向授权目录之外会被沙盒拒绝访问；无法在未再次弹窗的情况下处理某些跨卷或关联外部资源路径。 | Direct Track 兼顾低摩擦与清晰权限控制；Sandbox 容易在复杂工作流（软链接素材库、多盘工程包）中失效。 |
@@ -76,7 +76,7 @@
 - **权限检测与进程重启特性**：
   - `SystemPermissionsKit` 启动时调用 `CGPreflightListenEventAccess()` 检查状态（零弹窗）。
   - 仅在 Onboarding 或用户手动开启边缘唤醒开关时调用 `CGRequestListenEventAccess()`。
-  - **macOS TCC 已知行为适配**：在部分 macOS 版本（含 `macOS 14.0` 与 `macOS 15`）中，用户在系统设置勾选 Input Monitoring 后，当前已运行进程在未重启前 `CGEvent.tapCreate` 仍可能返回 `nil` 或仅在下次进程启动时完整生效。因此，一旦检测到系统切换至已授权但 `CGEvent.tapCreate` 仍失败时，`SystemPermissionsKit` 需在引导条上提示“权限已生效，点击立即重启文件夹夹以启用边缘监听”（由 `AppCore` 执行温和的自我拉起重启，同时通过 `StorageSettingsKit` 保持状态连续）。
+  - **macOS TCC 已知行为适配**：在部分 macOS 版本（含 `macOS 14.0` 与 `macOS 15`）中，用户在系统设置勾选 Input Monitoring 后，当前已运行进程在未重启前 `CGEvent.tapCreate` 仍可能返回 `nil` 或仅在下次进程启动时完整生效。因此，一旦检测到系统切换至已授权但 `CGEvent.tapCreate` 仍失败时，`SystemPermissionsKit` 需在引导条上提示“权限已生效，点击立即重启边匣以启用边缘监听”（由 `AppCore` 执行温和的自我拉起重启，同时通过 `StorageSettingsKit` 保持状态连续）。
 - **系统超时禁用自动恢复**：当主线程或监听 RunLoop 短暂卡顿导致系统向 Tap 回调派发 `kCGEventTapDisabledByTimeout` 时，回调应立即调用 `CGEvent.tapEnable(tap: machPort, enable: true)` 自动重连，并记录脱敏警告日志；仅当收到 `kCGEventTapDisabledByUserInput` 且 `CGPreflightListenEventAccess() == false` 时，才判定为系统/用户撤权。
 
 #### 2.2.2 Accessibility（辅助功能）：`.defaultTap` 拦截吞并的严格边界
@@ -126,9 +126,9 @@
 
 1. **Step 1：零权限即时入口确认（Zero-Permission Ready）**
    - 自动展示菜单栏图标位置指示，并激活默认 Carbon 全局快捷键（默认 `⌥Space`，支持一键重设或冲突检测）。
-   - 向用户传递清晰预期：“即使不开启任何系统隐私权限，您现在即可通过快捷键与菜单栏完整使用文件夹夹。”
+   - 向用户传递清晰预期：“即使不开启任何系统隐私权限，您现在即可通过快捷键与菜单栏完整使用边匣。”
 2. **Step 2：核心手势推荐权限 — Input Monitoring（按需分步引导）**
-   - 清晰说明权限用途（“用于检测屏幕边缘悬停与拖拽文件至边缘自动唤醒面板；文件夹夹仅监听指针坐标，绝不记录键盘按键内容”）以及可随时撤销的降级保障。
+   - 清晰说明权限用途（“用于检测屏幕边缘悬停与拖拽文件至边缘自动唤醒面板；边匣仅监听指针坐标，绝不记录键盘按键内容”）以及可随时撤销的降级保障。
    - 操作按钮：**「开启边缘悬停唤醒」** $\rightarrow$ 调用 `CGRequestListenEventAccess()`；若系统已记录过拒绝历史导致弹窗不再出现，则直接通过 Deep Link 打开系统设置对应面板并高亮定位指引图。
    - 旁路按钮：**「暂不开启，仅用快捷键」** $\rightarrow$ 直接跳过，状态机静默进入快捷键保底模式。
 3. **Step 3：首个工作目录挂载（触发 Files & Folders）**
@@ -208,7 +208,7 @@
     <key>CFBundleName</key>
     <string>FolderSlice</string>
     <key>CFBundleDisplayName</key>
-    <string>文件夹夹</string>
+    <string>边匣</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -228,19 +228,19 @@
 
     <!-- TCC 目录访问用途描述 (Files & Folders) -->
     <key>NSDesktopFolderUsageDescription</key>
-    <string>文件夹夹需要读取您添加的“桌面”目录内容，用于在悬浮面板中展示缩略图、执行本地搜索及支持拖拽文件。</string>
+    <string>边匣需要读取您添加的“桌面”目录内容，用于在悬浮面板中展示缩略图、执行本地搜索及支持拖拽文件。</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>文件夹夹需要读取您添加的“文稿”目录内容，用于在悬浮面板中展示文件列表、快速预览及支持拖拽操作。</string>
+    <string>边匣需要读取您添加的“文稿”目录内容，用于在悬浮面板中展示文件列表、快速预览及支持拖拽操作。</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>文件夹夹需要读取您添加的“下载”目录内容，方便您随时从屏幕边缘快速调取和整理近期下载的文件。</string>
+    <string>边匣需要读取您添加的“下载”目录内容，方便您随时从屏幕边缘快速调取和整理近期下载的文件。</string>
     <key>NSRemovableVolumesUsageDescription</key>
-    <string>文件夹夹需要访问您添加的外置存储卷，以便在面板中浏览与拖拽外置磁盘中的项目文件。</string>
+    <string>边匣需要访问您添加的外置存储卷，以便在面板中浏览与拖拽外置磁盘中的项目文件。</string>
     <key>NSNetworkVolumesUsageDescription</key>
-    <string>文件夹夹需要访问您主动添加的网络共享目录，用于在悬浮面板中索引与预览相关文件。</string>
+    <string>边匣需要访问您主动添加的网络共享目录，用于在悬浮面板中索引与预览相关文件。</string>
 
     <!-- 可选自动化用途描述 (Automation / AppleEvents — 仅用于可选 Finder 活跃路径同步) -->
     <key>NSAppleEventsUsageDescription</key>
-    <string>仅当您主动使用“读取当前 Finder 窗口路径”快捷功能时，文件夹夹才会请求与 Finder 通信。</string>
+    <string>仅当您主动使用“读取当前 Finder 窗口路径”快捷功能时，边匣才会请求与 Finder 通信。</string>
 
     <!-- Sparkle 2 自动更新配置 (Direct Distribution) -->
     <key>SUFeedURL</key>
@@ -309,7 +309,7 @@
 
 ## 5. 本地优先隐私保护架构（Local-First Privacy Architecture）
 
-「文件夹夹（Folder Slice）」将**“用户本地文件隐私绝对不出本机”**作为不可妥协的工程红线，所有数据处理与日志系统遵循以下架构设计：
+「边匣（Folder Slice）」将**“用户本地文件隐私绝对不出本机”**作为不可妥协的工程红线，所有数据处理与日志系统遵循以下架构设计：
 
 ### 5.1 100% 本地离线执行边界
 - **索引与元信息处理**：`FileIndexEngine` 全部目录枚举、模糊/拼音搜索索引构建、`FSEvents` / `DispatchSource` 增量监听均在客户端本地内存与 `actor` 中完成，不依赖任何云端索引服务。

@@ -413,6 +413,7 @@ struct PanelWindowKitTests {
         }
         #expect(trashBatchCount == 1)
 
+        controller.multiSlotHandleController.hideAllHandles()
         controller.hidePanel(animated: false)
     }
 
@@ -555,6 +556,7 @@ struct PanelWindowKitTests {
         controller.handleInboundDragSessionConcluded(didCommitDrop: false)
         #expect(rollbackTarget == originDir.standardizedFileURL)
 
+        controller.multiSlotHandleController.hideAllHandles()
         controller.hidePanel(animated: false)
     }
 
@@ -617,7 +619,7 @@ struct PanelWindowKitTests {
             bookmark: BookmarkRecord(bookmarkData: Data(), lastKnownPath: tempDir.path)
         )
         let g1 = FolderGroup(name: "设计组", sources: [src1])
-        let g2 = FolderGroup(name: "视频组")
+        let g2 = FolderGroup(name: "视频组", preferredDockMode: .multiSlot(.left))
         model.groups = [g1, g2]
         model.activeGroupID = g1.id
         model.selectedSourceID = src1.id
@@ -647,10 +649,12 @@ struct PanelWindowKitTests {
             appKitCursorPoint: CGPoint(x: 640, y: 480)
         )
         controller.showPanel(near: wakeEvent, mode: .freeFloating)
+        controller.syncMultiSlotHandles(targetVisibleFrame: CGRect(x: 0, y: 0, width: 1280, height: 800))
         #expect(controller.isVisible == true)
         #expect(controller.focusMode == .passiveNonActivating)
         #expect(controller.lastWakeLatencyMilliseconds < 50.0)
-        #expect(panel.accessibilityLabel() == "文件夹夹悬浮工作台")
+        #expect(panel.accessibilityLabel() == "边匣悬浮工作台")
+        #expect(controller.multiSlotHandleController.activeHandleTooltipsForTesting[g2.id] == "边匣 · 视频组")
 
         // When VoiceOver is enabled, .globalHotKey wake automatically promotes to .explicitKeySearch without NSApp.activate
         controller.voiceOverEnabledProvider = { true }
@@ -696,8 +700,10 @@ struct PanelWindowKitTests {
         #expect(invokedAction == .convertImageWebP80)
         #expect(invokedBatch.map(\.name) == ["design_mock.png"])
 
-        // 5. Switch to English live (`L10n.preference = .en`) and verify video node context menu translates cleanly without truncation
+        // 5. Switch to English live (`L10n.preference = .en`) and verify panel accessibility, multi-slot dock handle tooltips & video node context menu translate immediately without reopening
         L10n.preference = .en
+        #expect(panel.accessibilityLabel() == "Folder Slice Floating Workspace")
+        #expect(controller.multiSlotHandleController.activeHandleTooltipsForTesting[g2.id] == "Folder Slice · 视频组")
         model.selectSingle(videoNode.id)
         let enVideoMenu = try #require(controller.presentContextMenuForSelectedNode(actuallyPopUp: false))
         #expect(enVideoMenu.items.contains(where: { $0.title == "Quick Preview (Space)" }))
@@ -772,6 +778,7 @@ struct PanelWindowKitTests {
         #expect(model.shouldShowInputMonitoringBanner == true)
         #endif
 
+        controller.multiSlotHandleController.hideAllHandles()
         controller.hidePanel(animated: false)
     }
 
@@ -1083,6 +1090,7 @@ struct PanelWindowKitTests {
         }
         #expect(model.clipboardInspectionRevision > revBeforeRightClick)
 
+        controller.multiSlotHandleController.hideAllHandles()
         controller.hidePanel(animated: false)
     }
 }

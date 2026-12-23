@@ -1038,7 +1038,7 @@ public final class AppCoordinator: AppCoordinating {
 
     public func promptAndAddFolderSources() async {
         let urls = permissionsManager.presentDirectoryOpenPanel(
-            title: L10n.tr("选择要加入「文件夹夹」的目录", "Choose Folders to Add to Folder Slice"),
+            title: L10n.tr("选择要加入「边匣」的目录", "Choose Folders to Add to Folder Slice"),
             prompt: L10n.tr("添加文件夹", "Add Folder")
         )
         guard !urls.isEmpty else { return }
@@ -2156,6 +2156,7 @@ public final class AppCoordinator: AppCoordinating {
         languageRevision = L10n.revision
         panelModel.languageRevision = L10n.revision
         settingsWindowController.refreshLocalizedWindowTitle()
+        panelController.refreshLocalizedMetadata()
         syncDiagnosticsToUI()
     }
 
@@ -4354,6 +4355,7 @@ public final class AppCoordinator: AppCoordinating {
                 self.languageRevision = L10n.revision
                 self.panelModel.languageRevision = L10n.revision
                 self.settingsWindowController.refreshLocalizedWindowTitle()
+                self.panelController.refreshLocalizedMetadata()
                 self.syncDiagnosticsToUI()
             }
         }
@@ -4567,7 +4569,7 @@ public final class FolderSliceSystemServiceProvider: NSObject {
         error: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
         guard let coordinator else {
-            error.pointee = L10n.tr("文件夹夹尚未就绪", "Folder Slice is not ready") as NSString
+            error.pointee = L10n.tr("边匣尚未就绪", "Folder Slice is not ready") as NSString
             return
         }
         guard let payload = coordinator.panelController.dragDropCoordinator.extractSystemServicePayload(

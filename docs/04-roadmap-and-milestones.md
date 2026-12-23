@@ -1,6 +1,6 @@
 # 开发路线图与里程碑（Roadmap & Milestones）
 
-本文档将 **文件夹夹（Folder Slice）** 的产品规划与原生技术架构拆解为可执行的四阶段研发路线图（`Phase 0` ~ `Phase 3`），严格对齐 [产品与 UX 规划](./01-product-and-ux.md)、[macOS 原生技术架构](./02-native-architecture.md)、[系统权限、安全隐私与分发策略](./03-permissions-and-distribution.md) 以及 [Mac VM 自动化与人工验证方案](./05-mac-vm-verification-plan.md)。
+本文档将 **边匣（Folder Slice）** 的产品规划与原生技术架构拆解为可执行的四阶段研发路线图（`Phase 0` ~ `Phase 3`），严格对齐 [产品与 UX 规划](./01-product-and-ux.md)、[macOS 原生技术架构](./02-native-architecture.md)、[系统权限、安全隐私与分发策略](./03-permissions-and-distribution.md) 以及 [Mac VM 自动化与人工验证方案](./05-mac-vm-verification-plan.md)。
 
 ---
 

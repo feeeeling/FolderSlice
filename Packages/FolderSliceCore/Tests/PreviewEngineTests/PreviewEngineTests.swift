@@ -346,7 +346,7 @@ struct PreviewEngineTests {
         let chineseSRT = """
         1
         00:00:01,250 --> 00:00:04,500
-        欢迎使用文件夹夹专业版
+        欢迎使用边匣专业版
         Welcome to Folder Slice Pro
 
         2
@@ -360,7 +360,7 @@ struct PreviewEngineTests {
         let decodedGB = TextEncodingDetector.readAndDecode(from: gbFileURL)
         #expect(decodedGB.encodingName == "GB18030")
         #expect(decodedGB.isTruncated == false)
-        #expect(decodedGB.text.contains("欢迎使用文件夹夹专业版"))
+        #expect(decodedGB.text.contains("欢迎使用边匣专业版"))
 
         let cues = SRTSubtitleParser.parse(decodedGB.text)
         #expect(cues.count == 2)

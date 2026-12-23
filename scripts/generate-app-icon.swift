@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// following Apple macOS Human Interface Guidelines (824x824 continuous superellipse squircle inside 1024x1024 canvas
 /// with transparent outer margin and subtle elevation drop shadow).
 ///
-/// Visual Motif for Folder Slice (文件夹夹):
+/// Visual Motif for Folder Slice (边匣):
 /// - Deep sapphire-to-ocean macOS squircle base with subtle top specular rim;
 /// - Translucent sky-cyan macOS folder body on the left/center;
 /// - Luminous frosted-glass "Edge Slice" floating drawer sliding in from the right edge with crisp file rows

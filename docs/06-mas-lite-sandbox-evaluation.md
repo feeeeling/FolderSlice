@@ -1,6 +1,6 @@
 # Mac App Store（`MAS Lite`）沙盒受限分支架构评估与裁剪决策报告（`Phase 3 F-23`）
 
-本文档为 **文件夹夹（Folder Slice）** `Phase 3` 交付物 `F-23` 的正式架构评估报告与立项决策闭环，严格对齐 [产品与 UX 规划](./01-product-and-ux.md)、[macOS 原生技术架构](./02-native-architecture.md)、[系统权限、安全隐私与分发策略](./03-permissions-and-distribution.md) 及 [开发路线图与里程碑](./04-roadmap-and-milestones.md) §3.4。
+本文档为 **边匣（Folder Slice）** `Phase 3` 交付物 `F-23` 的正式架构评估报告与立项决策闭环，严格对齐 [产品与 UX 规划](./01-product-and-ux.md)、[macOS 原生技术架构](./02-native-architecture.md)、[系统权限、安全隐私与分发策略](./03-permissions-and-distribution.md) 及 [开发路线图与里程碑](./04-roadmap-and-milestones.md) §3.4。
 
 ---
 

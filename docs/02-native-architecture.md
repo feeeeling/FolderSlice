@@ -8,7 +8,7 @@
 
 ### 1.1 主技术栈硬性锁定
 
-「文件夹夹」（`Folder Slice`）是一个高度依赖 macOS 窗口服务器（WindowServer）、低延迟全局事件钩子、文件系统内核事件以及跨应用剪贴板/拖拽协议的常驻型桌面效率工具。本项目技术栈**硬性锁定**为：
+「边匣」（`Folder Slice`）是一个高度依赖 macOS 窗口服务器（WindowServer）、低延迟全局事件钩子、文件系统内核事件以及跨应用剪贴板/拖拽协议的常驻型桌面效率工具。本项目技术栈**硬性锁定**为：
 
 - **编程语言**：`Swift 6`（开启 `SWIFT_STRICT_CONCURRENCY = complete` 严格并发检查）
 - **UI 与窗口混合架构**：**`AppKit` + `SwiftUI` 原生混合架构**
@@ -16,7 +16,7 @@
 
 ### 1.2 跨平台框架与非桌面原生方案的工程否决依据
 
-在桌面效率工具领域，Electron、Tauri、Flutter、React Native (macOS) 及未深度原生化的 Mac Catalyst 均无法在不破坏核心用户体验或资源预算的前提下满足「文件夹夹」的架构契约。下表从 5 个硬性系统维度给出工程级否决对比：
+在桌面效率工具领域，Electron、Tauri、Flutter、React Native (macOS) 及未深度原生化的 Mac Catalyst 均无法在不破坏核心用户体验或资源预算的前提下满足「边匣」的架构契约。下表从 5 个硬性系统维度给出工程级否决对比：
 
 | 评估维度 | Swift 6 + SwiftUI + AppKit（唯一采用） | Electron（否决） | Tauri（否决） | Flutter macOS（否决） | React Native macOS（否决） | Mac Catalyst（否决） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -52,7 +52,7 @@
    - 提供稳定的 `QLThumbnailGenerator.shared` 异步并发接口及完整的 Swift 6 SDK 并发注解。
 2. **`macOS 15` (Sequoia) 条件适配**：
    - Sequoia 引入了系统原生边缘窗口平铺（Window Tiling，拖拽普通 App 窗口至屏幕左右/顶部边缘出现半屏/全屏平铺预览框）。
-   - 适配策略：在 `TriggerEngine` 的 `.listenOnly` 事件掩码中纳入 `.mouseMoved | .leftMouseDown | .leftMouseDragged | .leftMouseUp`。在 `.leftMouseDown`（及空闲基线）记录 `NSPasteboard(name: .drag).changeCount` 快照，随后在拖拽触发后将 `NSPasteboard(name: .drag)` 的读取（涉及向 `pasteboardd` 的同步 Mach IPC）派发至 `CGEventTap` 回调之外异步核验 `changeCount` 增量与有效拖拽类型，从而在不阻塞 `< 50μs` 回调预算的前提下精准区分「文件拖拽」与「系统窗口标题栏拖拽」，避免触发系统平铺时误呼出「文件夹夹」面板。
+   - 适配策略：在 `TriggerEngine` 的 `.listenOnly` 事件掩码中纳入 `.mouseMoved | .leftMouseDown | .leftMouseDragged | .leftMouseUp`。在 `.leftMouseDown`（及空闲基线）记录 `NSPasteboard(name: .drag).changeCount` 快照，随后在拖拽触发后将 `NSPasteboard(name: .drag)` 的读取（涉及向 `pasteboardd` 的同步 Mach IPC）派发至 `CGEventTap` 回调之外异步核验 `changeCount` 增量与有效拖拽类型，从而在不阻塞 `< 50μs` 回调预算的前提下精准区分「文件拖拽」与「系统窗口标题栏拖拽」，避免触发系统平铺时误呼出「边匣」面板。
 3. **`macOS 26` (Tahoe) 条件适配**：
    - 使用 `@available(macOS 26, *)` 为面板容器与分组 Tab 栏接入新一代系统视觉材质与半透明层次（Liquid Glass 风格），同时更新对应系统隐私提示交互文案与深层跳转；在 macOS 14 / 15 上保留基于 `NSVisualEffectView`（`.hudWindow` / `.sidebar`）与 `.regularMaterial` 的优雅回退实现。
 
@@ -60,7 +60,7 @@
 
 #### 不变式 A：非激活态面板双焦点契约（Dual Focus Contract）
 
-为确保「文件夹夹」在作为高频跨应用工具呼出时，**绝不打断用户当前在 Word、Xcode、Final Cut Pro 或浏览器中的输入心流与系统顶部菜单栏**，主悬浮面板 `SlicePanel`（继承 `NSPanel`）必须严格遵守双焦点状态契约：
+为确保「边匣」在作为高频跨应用工具呼出时，**绝不打断用户当前在 Word、Xcode、Final Cut Pro 或浏览器中的输入心流与系统顶部菜单栏**，主悬浮面板 `SlicePanel`（继承 `NSPanel`）必须严格遵守双焦点状态契约：
 
 1. **被动悬停 / 拖拽模式（Passive Mode — 默认态）**：
    - `styleMask` 包含 `[.nonactivatingPanel, .borderless, .resizable, .fullSizeContentView]`。
@@ -79,7 +79,7 @@
 #### 不变式 B：QuickLook 宿主契约（QuickLook Hosting Contract）
 
 1. **显式禁用 `QLPreviewPanel.shared()`**：
-   - 系统共享预览面板 `QLPreviewPanel.shared()` 强依赖传统激活态 App 的 `NSResponder` 响应链（`acceptsPreviewPanelControl:` / `beginPreviewPanelControl:`）。在 `LSUIElement`（`.accessory`）+ `.nonactivatingPanel` 的双焦点架构下，使用 `QLPreviewPanel.shared()` 会频繁导致 First Responder 链路失效、`Space` 键关闭无响应、甚至意外激活「文件夹夹」进程使原前台应用失去焦点。
+   - 系统共享预览面板 `QLPreviewPanel.shared()` 强依赖传统激活态 App 的 `NSResponder` 响应链（`acceptsPreviewPanelControl:` / `beginPreviewPanelControl:`）。在 `LSUIElement`（`.accessory`）+ `.nonactivatingPanel` 的双焦点架构下，使用 `QLPreviewPanel.shared()` 会频繁导致 First Responder 链路失效、`Space` 键关闭无响应、甚至意外激活「边匣」进程使原前台应用失去焦点。
 2. **独立非激活预览子面板架构**：
    - 由 `PreviewPanelController` 独立持有并管理一个子级 `NSPanel`（`PreviewHostPanel`），同样配置 `.nonactivatingPanel` 与 `becomesKeyOnlyIfNeeded = true`；窗口层级设为 `NSWindow.Level(rawValue: max(mainPanel.level.rawValue + 1, NSWindow.Level.floating.rawValue))`，确保即使主面板处于 `Desktop-Attached`（桌面层）固定模式时，预览子面板仍能正确浮于常规应用窗口之上而不被遮挡。
    - 面板呼出方向由 `PanelWindowKit` 根据当前主面板位置与 `NSScreen.visibleFrame` 自动向屏幕内侧展开（避免遮挡当前选中条目或溢出屏幕边缘）。

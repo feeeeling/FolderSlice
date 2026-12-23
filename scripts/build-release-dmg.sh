@@ -168,7 +168,7 @@ cat > "${DIST_DIR}/appcast.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
-    <title>Folder Slice (文件夹夹) Changelog</title>
+    <title>Folder Slice (边匣) Changelog</title>
     <link>${SPARKLE_FEED_URL}</link>
     <description>Most recent updates to Folder Slice.</description>
     <language>zh-cn</language>

@@ -1,0 +1,57 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "保存到边匣贴纸槽 (Save to Folder Slice Scratchpad)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Folder Slice Scratchpad"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存到边匣贴纸槽"
+          }
+        }
+      }
+    },
+    "固定到边匣置顶栏 (Pin to Folder Slice)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin to Folder Slice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定到边匣置顶栏"
+          }
+        }
+      }
+    },
+    "挂载目录到边匣 (Add Folder to Folder Slice)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Folder to Folder Slice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "挂载目录到边匣"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

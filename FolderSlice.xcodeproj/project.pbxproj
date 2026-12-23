@@ -11,6 +11,8 @@
 		AA0000010000000000000002 /* AppUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000020000000000000002 /* AppUpdateController.swift */; };
 		AA0000010000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000020000000000000003 /* Assets.xcassets */; };
 		AA0000010000000000000004 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000020000000000000004 /* Localizable.xcstrings */; };
+		AA0000010000000000000008 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA000002000000000000000B /* InfoPlist.xcstrings */; };
+		AA0000010000000000000009 /* ServicesMenu.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA000002000000000000000C /* ServicesMenu.xcstrings */; };
 		AA0000010000000000000005 /* AppCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000090000000000000001 /* AppCore */; };
 		AA0000010000000000000006 /* FolderSliceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000020000000000000007 /* FolderSliceUITests.swift */; };
 		AA0000010000000000000007 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000090000000000000003 /* Sparkle */; };
@@ -31,6 +33,8 @@
 		AA0000020000000000000002 /* AppUpdateController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateController.swift; sourceTree = "<group>"; };
 		AA0000020000000000000003 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA0000020000000000000004 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		AA000002000000000000000B /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		AA000002000000000000000C /* ServicesMenu.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = ServicesMenu.xcstrings; sourceTree = "<group>"; };
 		AA0000020000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000020000000000000006 /* FolderSlice.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FolderSlice.entitlements; sourceTree = "<group>"; };
 		AA0000020000000000000007 /* FolderSliceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderSliceUITests.swift; sourceTree = "<group>"; };
@@ -86,6 +90,8 @@
 			isa = PBXGroup;
 			children = (
 				AA0000020000000000000004 /* Localizable.xcstrings */,
+				AA000002000000000000000B /* InfoPlist.xcstrings */,
+				AA000002000000000000000C /* ServicesMenu.xcstrings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -199,6 +205,8 @@
 			files = (
 				AA0000010000000000000003 /* Assets.xcassets in Resources */,
 				AA0000010000000000000004 /* Localizable.xcstrings in Resources */,
+				AA0000010000000000000008 /* InfoPlist.xcstrings in Resources */,
+				AA0000010000000000000009 /* ServicesMenu.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

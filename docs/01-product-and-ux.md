@@ -1,4 +1,4 @@
-# 产品与用户体验规划（Product & UX Specification）— 文件夹夹 (Folder Slice)
+# 产品与用户体验规划（Product & UX Specification）— 边匣 (Folder Slice)
 
 > **文档归属**：Milestone 1（R1 产品与功能规划）  
 > **适用基线**：最低部署目标 `macOS 14.0` (Sonoma)，条件适配 `macOS 15` (Sequoia) 与 `macOS 26` (Tahoe)  
@@ -18,14 +18,14 @@
 3. **浏览—筛选—投递链路过长**：要在深层项目目录中按颜色标签/拼音快速定位素材、看清 `.srt` 字幕或 `.fcpbundle` 包内容，再精确拖入 Final Cut Pro、Figma、Word 或浏览器上传框，往往需要多步窗口缩放与并排拖拽。
 
 **产品定位**：  
-**「文件夹夹」（英文：`Folder Slice`）** 是一款常驻 macOS 菜单栏（`LSUIElement`）的**轻量级非激活态文件空间切面与双向拖拽中枢**。它把用户高频使用的本地文件夹“切片”并悬停在屏幕边缘或快捷键之后：
+**「边匣」（英文：`Folder Slice`）** 是一款常驻 macOS 菜单栏（`LSUIElement`）的**轻量级非激活态文件空间切面与双向拖拽中枢**。它把用户高频使用的本地文件夹“切片”并悬停在屏幕边缘或快捷键之后：
 - **零打断呼出**：鼠标触碰屏幕外侧边缘、拖拽文件触边唤醒（`DragToEdgeWake`）或按下全局热键即可滑出，**默认不抢占前台应用输入焦点与顶部菜单栏**；
 - **长期结构化组织**：支持多分组 Tab、前置置顶条目（Pinned Items）与前景应用 `Bundle ID` 自动切换目录上下文；
 - **原生级极速预览与双向拖拽**：内建独立非激活 QuickLook 子面板与专用富媒体渲染器，并基于 AppKit 原生拖拽会话实现零丢帧拖出至第三方应用与安全防覆盖拖入归档。
 
 ### 1.2 竞品对比与差异化矩阵
 
-| 对比维度 | macOS Finder | Raycast File Search | Yoink / Dropshelf | Dropzone | **文件夹夹 (`Folder Slice`)** |
+| 对比维度 | macOS Finder | Raycast File Search | Yoink / Dropshelf | Dropzone | **边匣 (`Folder Slice`)** |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **核心产品隐喻** | 全功能文件管理器（独立主应用） | 键盘启动器 + 文件搜索列表 | 临时文件暂存架（Shelf） | 快捷动作面板 + 拖拽投递目标 | **常驻非激活目录切片 + 双向拖拽工作台** |
 | **长期结构化目录** | 完整目录树，但每次需切窗口或重开 Tab | 偏一次性搜索，缺少常驻目录面板与直观层级浏览 | 仅暂存零散文件指针，无目录浏览与分组 Tab | 偏预设动作格子，不适合浏览多层级动态目录 | **多分组 Tab + 多源目录绑定 + 置顶条 + `FSEvents` 实时刷新** |

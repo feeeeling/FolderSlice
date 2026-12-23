@@ -69,7 +69,7 @@ public final class SlicePanel: NSPanel {
         self.hasShadow = true
         self.isMovableByWindowBackground = true
         self.animationBehavior = .utilityWindow
-        self.setAccessibilityLabel(L10n.tr("文件夹夹悬浮工作台", "Folder Slice Floating Workspace"))
+        self.setAccessibilityLabel(L10n.tr("边匣悬浮工作台", "Folder Slice Floating Workspace"))
         self.setAccessibilityIdentifier("panel.sliceWindow")
     }
 

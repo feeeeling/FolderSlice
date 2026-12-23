@@ -174,6 +174,10 @@ public final class QuickJumpPanelController {
         installOutsideClickDismissMonitors()
     }
 
+    public func refreshLocalizedAccessibility() {
+        panel?.setAccessibilityLabel(L10n.tr("Quick Jump 径向分组菜单", "Quick Jump Radial Group Switcher"))
+    }
+
     public func dismiss() {
         removeOutsideClickDismissMonitors()
         guard let panel else { return }
@@ -812,6 +816,16 @@ public final class MultiSlotDockHandleController {
         Set(handlePanels.filter { $0.value.isVisible }.map(\.key))
     }
 
+    public var activeHandleTooltipsForTesting: [UUID: String] {
+        var result: [UUID: String] = [:]
+        for (id, panel) in handlePanels where panel.isVisible {
+            if let pill = panel.contentView as? HandlePillView {
+                result[id] = pill.toolTip
+            }
+        }
+        return result
+    }
+
     public init() {}
 
     public func syncHandles(
@@ -851,7 +865,7 @@ public final class MultiSlotDockHandleController {
                 panel.setFrame(targetRect, display: true)
                 if let pill = panel.contentView as? HandlePillView {
                     pill.edge = edge
-                    pill.tooltipTitle = "\(L10n.tr("文件夹夹", "Folder Slice")) · \(group.name)"
+                    pill.tooltipTitle = "\(L10n.tr("边匣", "Folder Slice")) · \(group.name)"
                     pill.toolTip = pill.tooltipTitle
                 }
             } else {
@@ -874,7 +888,7 @@ public final class MultiSlotDockHandleController {
                     frame: CGRect(origin: .zero, size: targetRect.size),
                     groupID: group.id,
                     edge: edge,
-                    tooltipTitle: "\(L10n.tr("文件夹夹", "Folder Slice")) · \(group.name)"
+                    tooltipTitle: "\(L10n.tr("边匣", "Folder Slice")) · \(group.name)"
                 )
                 pill.autoresizingMask = [.width, .height]
                 pill.onActivateSlot = { [weak self] gID, slotEdge, pt, dispID in

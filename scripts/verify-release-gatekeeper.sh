@@ -80,10 +80,12 @@ else
   exit 1
 fi
 
-if [[ -f "${RESOURCES_DIR}/Localizable.loctable" ]] || [[ -d "${RESOURCES_DIR}/zh-Hans.lproj" && -d "${RESOURCES_DIR}/en.lproj" ]]; then
-  echo "Localization resources verified (zh-Hans & en String Catalog compiled into Resources)."
+if { [[ -f "${RESOURCES_DIR}/Localizable.loctable" ]] || [[ -f "${RESOURCES_DIR}/zh-Hans.lproj/Localizable.strings" && -f "${RESOURCES_DIR}/en.lproj/Localizable.strings" ]]; } \
+   && { [[ -f "${RESOURCES_DIR}/InfoPlist.loctable" ]] || [[ -f "${RESOURCES_DIR}/zh-Hans.lproj/InfoPlist.strings" && -f "${RESOURCES_DIR}/en.lproj/InfoPlist.strings" ]]; } \
+   && { [[ -f "${RESOURCES_DIR}/ServicesMenu.loctable" ]] || [[ -f "${RESOURCES_DIR}/zh-Hans.lproj/ServicesMenu.strings" && -f "${RESOURCES_DIR}/en.lproj/ServicesMenu.strings" ]]; }; then
+  echo "Localization resources verified (Localizable, InfoPlist & ServicesMenu String Catalogs compiled for zh-Hans & en)."
 else
-  echo "ERROR: Compiled localization resources (Localizable.loctable or zh-Hans.lproj/en.lproj) missing in ${RESOURCES_DIR}!" >&2
+  echo "ERROR: Compiled localization resources (Localizable / InfoPlist / ServicesMenu for zh-Hans & en) missing in ${RESOURCES_DIR}!" >&2
   exit 1
 fi
 

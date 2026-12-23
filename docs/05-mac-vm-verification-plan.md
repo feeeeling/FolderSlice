@@ -1,6 +1,6 @@
 # Mac VM 自动化与人工验证方案（Mac VM Verification Plan）
 
-为充分利用本地具备 Mac 虚拟机（Mac VM）的测试条件，并确保 **文件夹夹（Folder Slice）** 在零权限洁净环境、运行期撤权、多显示器混合缩放、`macOS 15` 窗口平铺避让及无 Xcode 洁净机器公证安装等关键场景下稳定可靠，本文档制定标准化的 Mac VM 快照管理规范、TCC 重置脚本、分维度测试用例矩阵以及签名公证与 Sparkle 2 发布核验流程。
+为充分利用本地具备 Mac 虚拟机（Mac VM）的测试条件，并确保 **边匣（Folder Slice）** 在零权限洁净环境、运行期撤权、多显示器混合缩放、`macOS 15` 窗口平铺避让及无 Xcode 洁净机器公证安装等关键场景下稳定可靠，本文档制定标准化的 Mac VM 快照管理规范、TCC 重置脚本、分维度测试用例矩阵以及签名公证与 Sparkle 2 发布核验流程。
 
 所有验证范围严格对齐 [产品与 UX 规划](./01-product-and-ux.md)、[macOS 原生技术架构](./02-native-architecture.md)、[系统权限、安全隐私与分发策略](./03-permissions-and-distribution.md) 及 [开发路线图与里程碑](./04-roadmap-and-milestones.md)。
 
@@ -85,7 +85,7 @@ defaults delete com.folderslice.app 2>/dev/null || true
 | **`TC-WIN-03`** | `Snapshot A` | 零 TCC 权限下按下全局快捷键 `⌥Space`，连续快速按压 10 次开/关。 | 面板稳定切换显隐状态，无卡死或状态错乱。 | 响应延迟 `< 50ms`，状态机无死锁。 |
 | **`TC-WIN-04`** | `Snapshot D` | 在 `1x` + `2x` 混合缩放双屏开启“仅外侧物理边缘触发”，在两屏相邻内侧拼接边缘来回移动与悬停 30 次；并将副屏拖拽至主屏上方/左侧测试非对称排列。 | 内侧拼接边界完全屏蔽，绝不误呼出；仅在两块屏幕的最外侧物理边界触发，且面板弹出在当前指针所在屏幕与对应 DPI 下清晰无模糊。 | 内侧边缘误触 `0` 次；Quartz 与 AppKit 坐标换算在左右/上下排布下偏差 `0px`。 |
 | **`TC-WIN-05`** | `Snapshot D` | 在带刘海模拟主屏启用顶部边缘热区，将鼠标移至刘海区域与系统菜单栏两侧触发。 | 顶部热区自动避开刘海不可见区与菜单栏安全边界，展开面板不被刘海及菜单栏遮挡。 | 面板顶部与菜单栏/刘海无重叠像素。 |
-| **`TC-WIN-06`** | `Snapshot D` (`macOS 15`) | 在 `macOS 15` (Sequoia) 中开启系统原生 Window Tiling，拖动一个 Finder 窗口贴近屏幕左/右边缘触发系统平铺预览，并与文件夹夹边缘触发对比。 | `DragToEdgeWake` / 悬停正确识别应用窗口拖拽 vs 文件拖拽及边缘避让区域，不与 macOS 原生窗口平铺热区产生闪烁抢占。 | 系统平铺与面板边缘触发均可独立正常使用，互不干扰。 |
+| **`TC-WIN-06`** | `Snapshot D` (`macOS 15`) | 在 `macOS 15` (Sequoia) 中开启系统原生 Window Tiling，拖动一个 Finder 窗口贴近屏幕左/右边缘触发系统平铺预览，并与边匣边缘触发对比。 | `DragToEdgeWake` / 悬停正确识别应用窗口拖拽 vs 文件拖拽及边缘避让区域，不与 macOS 原生窗口平铺热区产生闪烁抢占。 | 系统平铺与面板边缘触发均可独立正常使用，互不干扰。 |
 | **`TC-WIN-07`** | `Snapshot D` (`macOS 26` 可用时) | 在 `macOS 26` (Tahoe) 环境与 `macOS 14.0` 环境分别启动面板，切替 Light/Dark 系统外观。 | `macOS 26` 正确走 `@available(macOS 26, *)` 材质分支且文字对比度清晰；`macOS 14.0`/`15` 稳定回退 `NSVisualEffectView`。 | 两代系统下均无 UI 透明过曝或控件错位。 |
 | **`TC-WIN-08`** | `Snapshot B` | 将 Safari 与 Keynote 切至原生全屏模式（Full-Screen Space），随后通过边缘悬停及 `⌥Space` 呼出面板。 | 面板正常叠加显示在全屏应用之上，不强制跳回普通桌面 Space。 | 100% 保留在当前 Full-Screen Space 上方。 |
 | **`TC-WIN-09`** | `Snapshot D` | 开启 Stage Manager，并在多个 Spaces 间切换，同时测试系统触发角（Hot Corners）同侧 `16pt × 16pt` 角落盲区避让。 | 面板在跨 Space 切换后仍可正常呼出，不被 Stage Manager 左侧缩略条遮挡或抢焦点；指针停靠系统触发角 `16pt × 16pt` 盲区内时不误拉起面板。 | 切换 Space 后面板状态与位置正确重置/保持；角落盲区冲突率为 `0%`。 |

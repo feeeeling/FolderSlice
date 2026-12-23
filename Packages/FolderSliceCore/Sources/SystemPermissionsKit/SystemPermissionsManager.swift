@@ -438,7 +438,7 @@ public final class SystemPermissionsManager: SystemPermissionsManaging, @uncheck
 
     @MainActor
     public func presentDirectoryOpenPanel(
-        title: String = "选择要加入「文件夹夹」的目录",
+        title: String = "选择要加入「边匣」的目录",
         prompt: String = "添加文件夹",
         initialDirectoryURL: URL? = nil
     ) -> [URL] {

@@ -567,12 +567,21 @@ struct AppCoreTests {
         #expect(ocrRes.extractedText?.uppercased().contains("PHASE") == true)
         #expect(coordinator.panelModel.creatorToolInspectorResult?.contentText.uppercased().contains("OFFLINE") == true)
 
-        // 4. Live Bilingual Language Switching (zh-Hans <-> en) including AppCoordinator status banners & Inspector card titles
+        // 4. Live Bilingual Language Switching (zh-Hans <-> en) including AppCoordinator status banners, Inspector card titles, StatusBar metadata (with custom hotkey) & active panel labels
+        let customMods = CarbonHotKeyFormatter.carbonModifiers(command: true, option: false, control: false, shift: true)
+        _ = await coordinator.setMainHotKey(keyCode: 3, modifiers: customMods) // ⇧⌘F
+
         coordinator.setLanguagePreference(.en)
         #expect(L10n.activeLanguage == .en)
         #expect(ScreenEdge.right.displayName == "Right Edge")
         #expect(FileCategory.image.displayName == "Images")
         #expect(CreatorToolQuickAction.convertImageWebP80.displayTitle == "Convert to WebP (80% Quality)")
+        #expect(coordinator.panelController.underlyingPanelForTesting.accessibilityLabel() == "Folder Slice Floating Workspace")
+        if coordinator.statusBarController.currentToolTipForTesting != nil {
+            #expect(coordinator.statusBarController.currentToolTipForTesting == "Folder Slice (Click to toggle panel · Right-click menu · ⇧⌘F)")
+            #expect(coordinator.statusBarController.currentAccessibilityLabelForTesting == "Folder Slice Status Bar Item")
+            #expect(coordinator.statusBarController.currentImageAccessibilityDescriptionForTesting == "Folder Slice")
+        }
 
         let enOcrRes = try #require(await coordinator.runCreatorToolQuickAction(.recognizeOCR, on: [posterNode]))
         #expect(enOcrRes.extractedText?.uppercased().contains("PHASE") == true)
@@ -583,6 +592,12 @@ struct AppCoreTests {
         #expect(L10n.activeLanguage == .zhHans)
         #expect(ScreenEdge.right.displayName == "右侧边缘")
         #expect(FileCategory.image.displayName == "图片")
+        #expect(coordinator.panelController.underlyingPanelForTesting.accessibilityLabel() == "边匣悬浮工作台")
+        if coordinator.statusBarController.currentToolTipForTesting != nil {
+            #expect(coordinator.statusBarController.currentToolTipForTesting == "边匣 (左键切换面板 · 右键菜单 · ⇧⌘F)")
+            #expect(coordinator.statusBarController.currentAccessibilityLabelForTesting == "边匣菜单栏按钮")
+            #expect(coordinator.statusBarController.currentImageAccessibilityDescriptionForTesting == "边匣 (Folder Slice)")
+        }
 
         #expect(L10n.resolveSystemLanguage(preferredLanguages: ["en-US", "zh-Hans-CN"]) == .en)
         #expect(L10n.resolveSystemLanguage(preferredLanguages: ["zh-Hant-HK", "en-US"]) == .zhHans)

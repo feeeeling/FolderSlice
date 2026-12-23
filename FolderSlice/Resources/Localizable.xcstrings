@@ -4673,150 +4673,6 @@
         }
       }
     },
-    "文件夹夹": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹"
-          }
-        }
-      }
-    },
-    "文件夹夹 (Folder Slice)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹 (Folder Slice)"
-          }
-        }
-      }
-    },
-    "文件夹夹 (Folder Slice) — 偏好设置 (v1.1)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice — Preferences (v1.1)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹 (Folder Slice) — 偏好设置 (v1.1)"
-          }
-        }
-      }
-    },
-    "文件夹夹 (Folder Slice) — 偏好设置 (v1.2)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice — Preferences (v1.2)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹 (Folder Slice) — 偏好设置 (v1.2)"
-          }
-        }
-      }
-    },
-    "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice — Preferences (v1.3)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹 (Folder Slice) — 偏好设置 (v1.3)"
-          }
-        }
-      }
-    },
-    "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice (Click to toggle panel · Right-click menu · ⌥Space)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹 (左键切换面板 · 右键菜单 · ⌥Space)"
-          }
-        }
-      }
-    },
-    "文件夹夹尚未就绪": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice is not ready"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹尚未就绪"
-          }
-        }
-      }
-    },
-    "文件夹夹悬浮工作台": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice Floating Workspace"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹悬浮工作台"
-          }
-        }
-      }
-    },
-    "文件夹夹菜单栏按钮": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folder Slice Status Bar Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件夹夹菜单栏按钮"
-          }
-        }
-      }
-    },
     "文件夹速览": {
       "localizations": {
         "en": {
@@ -5825,7 +5681,7 @@
         }
       }
     },
-    "欢迎使用「文件夹夹」— 3 步快速开始（支持随时跳过）": {
+    "欢迎使用「边匣」— 3 步快速开始（支持随时跳过）": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5836,7 +5692,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "欢迎使用「文件夹夹」— 3 步快速开始（支持随时跳过）"
+            "value": "欢迎使用「边匣」— 3 步快速开始（支持随时跳过）"
           }
         }
       }
@@ -7649,6 +7505,150 @@
         }
       }
     },
+    "边匣": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣"
+          }
+        }
+      }
+    },
+    "边匣 (Folder Slice)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣 (Folder Slice)"
+          }
+        }
+      }
+    },
+    "边匣 (Folder Slice) — 偏好设置 (v1.1)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice — Preferences (v1.1)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣 (Folder Slice) — 偏好设置 (v1.1)"
+          }
+        }
+      }
+    },
+    "边匣 (Folder Slice) — 偏好设置 (v1.2)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice — Preferences (v1.2)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣 (Folder Slice) — 偏好设置 (v1.2)"
+          }
+        }
+      }
+    },
+    "边匣 (Folder Slice) — 偏好设置 (v1.3)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice — Preferences (v1.3)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣 (Folder Slice) — 偏好设置 (v1.3)"
+          }
+        }
+      }
+    },
+    "边匣 (左键切换面板 · 右键菜单 · ⌥Space)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice (Click to toggle panel · Right-click menu · ⌥Space)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣 (左键切换面板 · 右键菜单 · ⌥Space)"
+          }
+        }
+      }
+    },
+    "边匣尚未就绪": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice is not ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣尚未就绪"
+          }
+        }
+      }
+    },
+    "边匣悬浮工作台": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice Floating Workspace"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣悬浮工作台"
+          }
+        }
+      }
+    },
+    "边匣菜单栏按钮": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Slice Status Bar Item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边匣菜单栏按钮"
+          }
+        }
+      }
+    },
     "边缘唤醒免打扰应用黑名单 (Do-Not-Disturb Excluded Apps — Phase 4 F-24)": {
       "localizations": {
         "en": {
@@ -7857,7 +7857,7 @@
         }
       }
     },
-    "退出文件夹夹": {
+    "退出边匣": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7868,7 +7868,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "退出文件夹夹"
+            "value": "退出边匣"
           }
         }
       }
@@ -7905,7 +7905,7 @@
         }
       }
     },
-    "选择要加入「文件夹夹」的目录": {
+    "选择要加入「边匣」的目录": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -7916,7 +7916,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择要加入「文件夹夹」的目录"
+            "value": "选择要加入「边匣」的目录"
           }
         }
       }
