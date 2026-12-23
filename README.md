@@ -1,7 +1,7 @@
 # 文件夹夹（Folder Slice）— macOS 原生边缘悬浮文件工作台
 
 <p align="center">
-  <img src="./assets/folder-slice-demo.svg" width="100%" alt="Folder Slice — macOS 原生边缘悬浮文件工作台演示动画" />
+  <img src="./assets/folder-slice-demo.gif" width="100%" alt="Folder Slice — macOS 原生边缘悬浮文件工作台真实桌面演示" />
 </p>
 
 <p align="center">
