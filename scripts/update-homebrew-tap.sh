@@ -30,7 +30,7 @@ cask "folder-slice" do
   end
 
   auto_updates true
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "FolderSlice.app"
 
