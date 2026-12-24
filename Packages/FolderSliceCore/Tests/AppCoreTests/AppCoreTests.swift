@@ -1302,6 +1302,291 @@ struct AppCoreTests {
         await coldCoordinator.shutdown()
     }
 
+    @Test("LSUIElement Launch & Reopen Responsiveness: interactive cold launch vs silent Login Item AppleEvent classification, applicationShouldHandleReopen, and pre-bootstrap reopen queueing")
+    @MainActor
+    func lsuiElementLaunchAndReopenResponsiveness() async throws {
+        // 1. AppleEvent & CLI launch classification
+        let normalOpenEvent = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                normalOpenEvent,
+                arguments: ["/Applications/FolderSlice.app/Contents/MacOS/FolderSlice"],
+                environment: [:]
+            ) == false
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                nil,
+                arguments: ["/Applications/FolderSlice.app/Contents/MacOS/FolderSlice"],
+                environment: [:]
+            ) == false
+        )
+
+        let loginItemEvent = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        loginItemEvent.setParam(
+            NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)),
+            forKeyword: AEKeyword(keyAEPropData)
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                loginItemEvent,
+                arguments: [],
+                environment: [:]
+            ) == true
+        )
+
+        let serviceLaunchEvent = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        serviceLaunchEvent.setParam(
+            NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsServiceItem)),
+            forKeyword: AEKeyword(keyAEPropData)
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                serviceLaunchEvent,
+                arguments: [],
+                environment: [:]
+            ) == true
+        )
+
+        let urlLaunchEvent = NSAppleEventDescriptor.appleEvent(
+            withEventClass: AEEventClass(kInternetEventClass),
+            eventID: AEEventID(kAEGetURL),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                urlLaunchEvent,
+                arguments: [],
+                environment: [:]
+            ) == true
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                normalOpenEvent,
+                arguments: ["--background"],
+                environment: [:]
+            ) == true
+        )
+        #expect(
+            FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                normalOpenEvent,
+                arguments: [],
+                environment: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"]
+            ) == true
+        )
+
+        // 2. End-to-end FolderSliceAppDelegate silent launch -> applicationShouldHandleReopen -> interactive cold launch
+        let sandboxRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FolderSliceLaunchReopen_\(UUID().uuidString)", isDirectory: true)
+        let supportDir = sandboxRoot.appendingPathComponent("AppSupport", isDirectory: true)
+        let cachesDir = sandboxRoot.appendingPathComponent("Caches", isDirectory: true)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandboxRoot) }
+
+        let suiteName = "com.folderslice.tests.reopen.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = UIPreferencesStore(defaults: isolatedDefaults)
+        prefs.hasCompletedOnboarding = true
+
+        // 2A. Silent login-item launch stays idle without opening windows; reopen opens floating panel
+        do {
+            let delegate = FolderSliceAppDelegate()
+            delegate.isSilentBackgroundLaunchOverrideForTesting = true
+            delegate.coordinatorFactory = { updater in
+                AppCoordinator(
+                    storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                    uiPreferences: prefs,
+                    updateCoordinator: updater
+                )
+            }
+
+            delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            let coord = try #require(delegate.coordinator)
+            for _ in 0 ..< 40 where coord.lifecycleState == .launching {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(coord.lifecycleState == .runningIdle)
+            #expect(coord.panelController.isVisible == false)
+
+            // User double-clicks FolderSlice.app in Finder / Spotlight while already running
+            let handled = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            #expect(handled == false)
+            for _ in 0 ..< 40 where !coord.panelController.isVisible {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(coord.panelController.isVisible == true)
+            #expect(coord.lifecycleState == .panelVisible(triggerSource: .statusBarClick))
+
+            // Double-clicking FolderSlice.app again while panel is already visible keeps it visible (does not hide it!)
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(coord.panelController.isVisible == true)
+
+            // When pinned in .desktopAttached level (below Finder / normal windows), explicit reopen elevates panel to .floating so it is visible above Finder
+            coord.panelController.togglePinToDesktop()
+            coord.panelController.setPinWindowLevelMode(.desktopAttached)
+            #expect(coord.panelController.underlyingPanelForTesting.level.rawValue < NSWindow.Level.floating.rawValue)
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(coord.panelController.underlyingPanelForTesting.level == .floating)
+            coord.panelController.togglePinToDesktop()
+
+            // If Settings window is open, reopen keeps Settings window presented AND preserves the exact NSHostingView (protecting SwiftUI @State)
+            coord.panelController.hidePanel(animated: false)
+            coord.presentSettingsWindow()
+            #expect(coord.lifecycleState == .settingsPresented)
+            let initialHostingView = try #require(coord.settingsWindowController.underlyingWindowForTesting?.contentView)
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(coord.lifecycleState == .settingsPresented)
+            #expect(coord.settingsWindowController.isWindowVisibleForTesting == true)
+            #expect(coord.settingsWindowController.underlyingWindowForTesting?.contentView === initialHostingView)
+            #expect(coord.panelController.isVisible == false)
+
+            delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            await coord.shutdown()
+            #expect(coord.settingsWindowController.isWindowVisibleForTesting == false)
+        }
+
+        // 2B. Interactive user cold launch (after onboarding completed) immediately slides out floating panel
+        do {
+            let delegate = FolderSliceAppDelegate()
+            delegate.isSilentBackgroundLaunchOverrideForTesting = false
+            delegate.coordinatorFactory = { updater in
+                AppCoordinator(
+                    storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                    uiPreferences: prefs,
+                    updateCoordinator: updater
+                )
+            }
+
+            delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            let coord = try #require(delegate.coordinator)
+            for _ in 0 ..< 40 where !coord.panelController.isVisible {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(coord.panelController.isVisible == true)
+            #expect(coord.lifecycleState == .panelVisible(triggerSource: .statusBarClick))
+
+            delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            await coord.shutdown()
+        }
+
+        // 2C. Pre-bootstrap reopen queued before bootstrap completes on silent launch
+        do {
+            let delegate = FolderSliceAppDelegate()
+            delegate.isSilentBackgroundLaunchOverrideForTesting = true
+            delegate.coordinatorFactory = { updater in
+                AppCoordinator(
+                    storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                    uiPreferences: prefs,
+                    updateCoordinator: updater
+                )
+            }
+
+            // Reopen arrives before bootstrap finishes
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            let coord = try #require(delegate.coordinator)
+            for _ in 0 ..< 40 where !coord.panelController.isVisible {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(coord.panelController.isVisible == true)
+
+            delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            await coord.shutdown()
+        }
+
+        // 2D. Duplicate instance short-circuit: when enforcePrimaryInstance returns false, applicationDidFinishLaunching never instantiates AppCoordinator
+        do {
+            var didInvokeCoordinatorFactory = false
+            let dupDelegate = FolderSliceAppDelegate()
+            dupDelegate.enforcePrimaryInstanceOverrideForTesting = { false }
+            dupDelegate.coordinatorFactory = { updater in
+                didInvokeCoordinatorFactory = true
+                return AppCoordinator(
+                    storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                    uiPreferences: prefs,
+                    updateCoordinator: updater
+                )
+            }
+            dupDelegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+            dupDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            _ = dupDelegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            dupDelegate.application(NSApp, open: [URL(string: "folderslice://toggle")!])
+            #expect(didInvokeCoordinatorFactory == false)
+            #expect(dupDelegate.coordinator == nil)
+        }
+
+        // 2E. First-launch Onboarding: programmatic shutdown() does NOT prematurely mark hasCompletedOnboarding = true, whereas user window close DOES
+        do {
+            #expect(
+                FolderSliceAppDelegate.isSilentBackgroundLaunchEvent(
+                    normalOpenEvent,
+                    arguments: [],
+                    environment: ["XCTestSessionIdentifier": UUID().uuidString]
+                ) == true
+            )
+
+            prefs.hasCompletedOnboarding = false
+            let delegate = FolderSliceAppDelegate()
+            delegate.isSilentBackgroundLaunchOverrideForTesting = false
+            delegate.coordinatorFactory = { updater in
+                AppCoordinator(
+                    storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                    uiPreferences: prefs,
+                    updateCoordinator: updater
+                )
+            }
+            delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+            let coord = try #require(delegate.coordinator)
+            for _ in 0 ..< 40 where coord.lifecycleState == .launching {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(coord.isShowingFirstLaunchOnboarding == true)
+            #expect(coord.lifecycleState == .settingsPresented)
+            #expect(prefs.hasCompletedOnboarding == false)
+
+            // Programmatic shutdown() closes Settings window for teardown without marking onboarding complete
+            await coord.shutdown()
+            #expect(prefs.hasCompletedOnboarding == false)
+
+            // Next launch still resumes Onboarding, and explicit user close marks hasCompletedOnboarding = true
+            let coord2 = AppCoordinator(
+                storageManager: AtomicJSONStorageManager(appSupportDirectoryURL: supportDir, cachesDirectoryURL: cachesDir),
+                uiPreferences: prefs
+            )
+            try await coord2.bootstrap()
+            #expect(coord2.isShowingFirstLaunchOnboarding == true)
+            coord2.settingsWindowController.close()
+            #expect(prefs.hasCompletedOnboarding == true)
+            await coord2.shutdown()
+        }
+    }
+
     private static func writeBannerPNG(text: String, to url: URL) throws {
         let size = NSSize(width: 640, height: 180)
         let rep = NSBitmapImageRep(

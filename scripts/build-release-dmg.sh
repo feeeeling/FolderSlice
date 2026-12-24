@@ -3,8 +3,10 @@ set -euo pipefail
 
 # Phase 5 (v1.3.0) Direct Distribution 发布打包、深度签名、DMG 制作、Apple Notarization 与 Appcast 生成流水线
 # 支持两种模式：
-#   1. 正式公证发布：CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_KEYCHAIN_PROFILE="AC_NOTARY_PROFILE" SPARKLE_PUBLIC_ED_KEY="..." ./scripts/build-release-dmg.sh
-#   2. 本地 / Mac VM 构建（无开发者证书时自动降级为一致 Ad-hoc + Hardened Runtime 签名）：./scripts/build-release-dmg.sh
+#   1. 正式公证发布（启用 Hardened Runtime + Team ID Library Validation + Timestamp）：
+#      CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_KEYCHAIN_PROFILE="AC_NOTARY_PROFILE" SPARKLE_PUBLIC_ED_KEY="..." ./scripts/build-release-dmg.sh
+#   2. 本地 / CI / 开源 Ad-hoc 构建（无开发者证书时使用一致 Ad-hoc 签名；不开启 CS_RUNTIME，避免无 Team ID 下 dyld Library Validation 拒绝加载 @rpath/Sparkle.framework）：
+#      ./scripts/build-release-dmg.sh
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
@@ -18,6 +20,16 @@ SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-REPLACE_WITH_SPARKLE_ED25519_PUB
 SKIP_UNIT_TESTS="${SKIP_UNIT_TESTS:-0}"
 INCLUDE_VM_ARCHIVE="${INCLUDE_VM_ARCHIVE:-0}"
 
+if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
+  HARDENED_RUNTIME_SETTING="YES"
+  SIGN_RUNTIME_FLAGS=(--options runtime --timestamp)
+  SIGN_MODE_DESC="Developer ID + Hardened Runtime"
+else
+  HARDENED_RUNTIME_SETTING="NO"
+  SIGN_RUNTIME_FLAGS=()
+  SIGN_MODE_DESC="Ad-hoc (no Team ID; CS_RUNTIME omitted for dyld @rpath framework compatibility)"
+fi
+
 if [[ "${SKIP_UNIT_TESTS}" != "1" ]]; then
   echo "==> [1/6] Running FolderSliceCore Swift 6 strict-concurrency unit tests..."
   (cd "${ROOT_DIR}/Packages/FolderSliceCore" && swift test -Xswiftc -strict-concurrency=complete)
@@ -30,6 +42,7 @@ xcodebuild \
   -configuration "${CONFIG}" \
   -derivedDataPath "${DERIVED_DIR}" \
   FOLDER_SLICE_CODESIGN_IDENTITY="${CODESIGN_IDENTITY}" \
+  FOLDER_SLICE_ENABLE_HARDENED_RUNTIME="${HARDENED_RUNTIME_SETTING}" \
   FOLDER_SLICE_SU_FEED_URL="${SPARKLE_FEED_URL}" \
   FOLDER_SLICE_SU_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY}" \
   build
@@ -46,28 +59,23 @@ VM_ZIP_PATH="${DIST_DIR}/FolderSlice-Phase5-VM.zip"
 rm -rf "${STAGE_APP}" "${DIST_DIR}"/FolderSlice-v*.dmg(N) "${DIST_DIR}"/FolderSlice-Phase*-VM.zip(N)
 ditto "${BUILT_APP}" "${STAGE_APP}"
 
-echo "==> [3/6] Inside-out Hardened Runtime signing (identity: ${CODESIGN_IDENTITY})..."
-SIGN_TIMESTAMP_FLAGS=()
-if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
-  SIGN_TIMESTAMP_FLAGS=(--timestamp)
-fi
-
+echo "==> [3/6] Inside-out code signing (${SIGN_MODE_DESC}, identity: ${CODESIGN_IDENTITY})..."
 SPARKLE_FW="${STAGE_APP}/Contents/Frameworks/Sparkle.framework"
 if [[ -d "${SPARKLE_FW}" ]]; then
-  # 按苹果公证规范由内向外逐层签名 Sparkle 2 XPC Services、Autoupdate、Updater.app 与主框架，确保 Library Validation Team ID 完全一致
+  # 按苹果公证规范由内向外逐层签名 Sparkle 2 XPC Services、Autoupdate、Updater.app 与主框架
   for xpc in "${SPARKLE_FW}/Versions/B/XPCServices/"*.xpc(N); do
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${xpc}"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${xpc}"
   done
   if [[ -f "${SPARKLE_FW}/Versions/B/Autoupdate" ]]; then
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Autoupdate"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Autoupdate"
   fi
   if [[ -d "${SPARKLE_FW}/Versions/B/Updater.app" ]]; then
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Updater.app"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Updater.app"
   fi
-  codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}"
+  codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}"
 fi
 
-codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" \
+codesign --force "${SIGN_RUNTIME_FLAGS[@]}" \
   --entitlements "${ROOT_DIR}/FolderSlice/FolderSlice.entitlements" \
   --sign "${CODESIGN_IDENTITY}" \
   "${STAGE_APP}"

@@ -256,14 +256,32 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    public var isWindowVisibleForTesting: Bool {
+        window?.isVisible == true
+    }
+
+    public var underlyingWindowForTesting: NSWindow? {
+        window
+    }
+
     public func present<Content: View>(rootView: Content) {
         // 设置窗体例外契约：打开设置时临时切换 .regular 并激活，关闭后立即恢复 .accessory (LSUIElement)
         NSApp.setActivationPolicy(.regular)
 
         if let existing = window {
+            let wasAlreadyOpen = existing.isVisible || existing.isMiniaturized
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
             existing.title = Self.localizedWindowTitle
-            existing.contentView = NSHostingView(rootView: rootView)
+            if wasAlreadyOpen, let existingHosting = existing.contentView as? NSHostingView<Content> {
+                // 窗体已处于打开或最小化状态时，原地更新 rootView 以完整保留 SwiftUI @State（当前标签页、Onboarding 步骤与未提交表单输入）
+                existingHosting.rootView = rootView
+            } else {
+                existing.contentView = NSHostingView(rootView: rootView)
+            }
             existing.makeKeyAndOrderFront(nil)
+            existing.orderFrontRegardless()
             NSApp.activate(ignoringOtherApps: true)
             onWindowVisibilityChanged?(true)
             return
@@ -281,10 +299,16 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.delegate = self
         win.contentView = NSHostingView(rootView: rootView)
         win.makeKeyAndOrderFront(nil)
+        win.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
 
         self.window = win
         onWindowVisibilityChanged?(true)
+    }
+
+    public func close() {
+        guard let existing = window, existing.isVisible else { return }
+        existing.close()
     }
 
     public func refreshLocalizedWindowTitle() {

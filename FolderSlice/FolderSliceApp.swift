@@ -1,7 +1,22 @@
 import AppCore
+import Darwin
+import Foundation
 import SwiftUI
 
 @main
+enum FolderSliceMain {
+    static func main() {
+        if CommandLine.arguments.contains("--verify-launch") {
+            let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "unknown"
+            let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "unknown"
+            let sparkleReady = AppUpdateController.isSparkleFrameworkLoadedInProcess
+            print("FOLDER_SLICE_LAUNCH_OK version=\(version) build=\(build) sparkle=\(sparkleReady)")
+            Darwin.exit(sparkleReady ? 0 : 2)
+        }
+        FolderSliceApp.main()
+    }
+}
+
 struct FolderSliceApp: App {
     @NSApplicationDelegateAdaptor(FolderSliceAppDelegate.self) private var appDelegate
 

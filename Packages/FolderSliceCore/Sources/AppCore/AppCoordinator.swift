@@ -144,6 +144,7 @@ public final class AppCoordinator: AppCoordinating {
     public private(set) var triggerDiagnostics = TriggerRuntimeDiagnostics()
     public private(set) var isReadOnlyFutureSchemaMode: Bool = false
     public private(set) var isShowingFirstLaunchOnboarding: Bool = false
+    public private(set) var didHandleServiceDuringBootstrap: Bool = false
     public private(set) var cachedThumbnailDiskBytes: Int64 = 0
     public private(set) var availableBackupURLs: [URL] = []
     public private(set) var languageRevision: UInt64 = L10n.revision
@@ -297,6 +298,7 @@ public final class AppCoordinator: AppCoordinating {
 
         reconcileLifecycleState()
 
+        didHandleServiceDuringBootstrap = !pendingPreBootstrapServiceRequests.isEmpty
         if !pendingPreBootstrapServiceRequests.isEmpty {
             let queuedServices = pendingPreBootstrapServiceRequests
             pendingPreBootstrapServiceRequests.removeAll()
@@ -357,6 +359,7 @@ public final class AppCoordinator: AppCoordinating {
         await fileIndexEngine.stopAllWatching()
         panelController.quickJumpController.dismiss()
         panelController.multiSlotHandleController.hideAllHandles()
+        settingsWindowController.close()
         panelController.hidePanel(animated: false)
         statusBarController.uninstall()
         permissionsManager.stopAllBoundedWatches()
@@ -3447,15 +3450,37 @@ public final class AppCoordinator: AppCoordinating {
         }
     }
 
+    /// 当用户主动从访达 / 启动台 / Spotlight 点击打开或重新点击已后台驻留的 `LSUIElement` 应用时，
+    /// 立即提供明确视觉反馈（菜单栏高亮提示 + 前置已有偏好设置/向导窗体，或滑出主悬浮工作台），消除无 Dock 图标应用的“启动没反应”盲区。
+    public func presentOnExplicitUserLaunchOrReopen() async {
+        statusBarController.flashHighlightBriefly()
+        if lifecycleState == .settingsPresented || isShowingFirstLaunchOnboarding {
+            presentSettingsWindow()
+            return
+        }
+        if !panelController.isVisible {
+            await togglePanelFromStatusBar()
+        } else {
+            panelController.revealAboveWindowsForExplicitReopen()
+        }
+    }
+
     public func relaunchApplication() {
         isRelaunchingApplication = true
         let bundleURL = Bundle.main.bundleURL
+        let exitingPID = String(ProcessInfo.processInfo.processIdentifier)
         Task { @MainActor in
             await persistSnapshotIfWritable()
             await shutdown()
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-n", bundleURL.path]
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [
+                "-c",
+                "i=0; while [ \"$i\" -lt 100 ]; do kill -0 \"$1\" 2>/dev/null || break; sleep 0.05; i=$((i + 1)); done; /usr/bin/open -n \"$2\"",
+                "folderslice-relaunch",
+                exitingPID,
+                bundleURL.path,
+            ]
             try? process.run()
             NSApp.terminate(nil)
         }
@@ -3727,7 +3752,10 @@ public final class AppCoordinator: AppCoordinating {
             guard let self else { return }
             self.isSettingsWindowPresented = isShown
             if !isShown {
-                if self.isShowingFirstLaunchOnboarding && !self.isRelaunchingApplication {
+                if self.isShowingFirstLaunchOnboarding
+                    && !self.isRelaunchingApplication
+                    && self.lifecycleState != .shuttingDown
+                {
                     self.uiPreferences.hasCompletedOnboarding = true
                 }
                 self.isShowingFirstLaunchOnboarding = false
@@ -4592,8 +4620,13 @@ public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
     public private(set) var coordinator: AppCoordinator?
     public private(set) var systemServiceProvider: FolderSliceSystemServiceProvider?
     public var updateCoordinatorFactory: (@MainActor () -> any AppUpdateCoordinating)?
+    public var coordinatorFactory: (@MainActor (any AppUpdateCoordinating) -> AppCoordinator)?
+    public var isSilentBackgroundLaunchOverrideForTesting: Bool?
+    public var enforcePrimaryInstanceOverrideForTesting: (@MainActor () -> Bool)?
 
+    private var isPrimaryInstance: Bool = true
     private var hasCompletedBootstrap: Bool = false
+    private var pendingReopenRequested: Bool = false
     private var pendingIncomingURLs: [URL] = []
     private let logger = Logger(subsystem: "com.folderslice.app", category: "AppDelegate")
 
@@ -4601,49 +4634,113 @@ public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    /// 识别当前启动是否为无需主动弹窗的静默后台拉起（开机登录项 `SMAppService`、系统右键服务 `NSServices`、`folderslice://` URL Scheme、`--background` 或 XCTest / XCUITest 宿主）。
+    public nonisolated static func isSilentBackgroundLaunchEvent(
+        _ appleEvent: NSAppleEventDescriptor?,
+        arguments: [String] = CommandLine.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if arguments.contains("--background") {
+            return true
+        }
+        if environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCTestSessionIdentifier"] != nil
+            || environment["XCTestBundlePath"] != nil
+        {
+            return true
+        }
+        if let appleEvent {
+            if appleEvent.eventID == AEEventID(kAEGetURL) || appleEvent.eventID == AEEventID(kAEOpenDocuments) {
+                return true
+            }
+            if let prop = appleEvent.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue,
+               prop == OSType(keyAELaunchedAsLogInItem) || prop == OSType(keyAELaunchedAsServiceItem)
+            {
+                return true
+            }
+        }
+        return false
+    }
+
     public func applicationWillFinishLaunching(_: Notification) {
-        let isPrimary = singleInstanceGuard.enforcePrimaryInstanceOrWakeExisting()
+        let isPrimary = enforcePrimaryInstanceOverrideForTesting?()
+            ?? singleInstanceGuard.enforcePrimaryInstanceOrWakeExisting()
+        self.isPrimaryInstance = isPrimary
         guard isPrimary else { return }
         NSApp.setActivationPolicy(.accessory)
     }
 
     public func applicationDidFinishLaunching(_: Notification) {
+        guard isPrimaryInstance else { return }
+        let isSilentLaunch = isSilentBackgroundLaunchOverrideForTesting
+            ?? Self.isSilentBackgroundLaunchEvent(NSAppleEventManager.shared().currentAppleEvent)
+
         let updater = updateCoordinatorFactory?() ?? NoOpAppUpdateCoordinator()
-        let appCoordinator = AppCoordinator(updateCoordinator: updater)
+        let appCoordinator = coordinatorFactory?(updater) ?? AppCoordinator(updateCoordinator: updater)
         self.coordinator = appCoordinator
 
         let serviceProvider = FolderSliceSystemServiceProvider(coordinator: appCoordinator)
         self.systemServiceProvider = serviceProvider
         NSApp.servicesProvider = serviceProvider
 
-        singleInstanceGuard.startObservingWakeNotifications { [weak appCoordinator] in
-            guard let appCoordinator else { return }
-            appCoordinator.statusBarController.flashHighlightBriefly()
-            if !appCoordinator.panelController.isVisible {
+        singleInstanceGuard.startObservingWakeNotifications { [weak self] in
+            guard let self, self.isPrimaryInstance else { return }
+            if let coordinator = self.coordinator, self.hasCompletedBootstrap {
                 Task { @MainActor in
-                    await appCoordinator.togglePanelFromStatusBar()
+                    await coordinator.presentOnExplicitUserLaunchOrReopen()
                 }
+            } else {
+                self.pendingReopenRequested = true
             }
         }
 
         Task { @MainActor [weak self] in
             do {
                 try await appCoordinator.bootstrap()
-                guard let self else { return }
+                guard let self, self.isPrimaryInstance else { return }
                 self.hasCompletedBootstrap = true
                 if !self.pendingIncomingURLs.isEmpty {
                     let queued = self.pendingIncomingURLs
                     self.pendingIncomingURLs.removeAll()
+                    self.pendingReopenRequested = false
                     _ = await appCoordinator.handleIncomingURLs(queued)
+                } else if self.pendingReopenRequested {
+                    self.pendingReopenRequested = false
+                    await appCoordinator.presentOnExplicitUserLaunchOrReopen()
+                } else if !isSilentLaunch && !appCoordinator.didHandleServiceDuringBootstrap {
+                    if appCoordinator.isShowingFirstLaunchOnboarding && appCoordinator.lifecycleState == .settingsPresented {
+                        // bootstrap() 已弹出首启向导窗体，仅补充菜单栏高亮提示，避免重复 presentSettingsWindow()
+                        appCoordinator.statusBarController.flashHighlightBriefly()
+                    } else {
+                        await appCoordinator.presentOnExplicitUserLaunchOrReopen()
+                    }
                 }
             } catch {
                 let nsErr = error as NSError
                 self?.logger.error("Bootstrap failed (domain=\(nsErr.domain, privacy: .public) code=\(nsErr.code, privacy: .public)): \(error.localizedDescription, privacy: .private)")
+                appCoordinator.statusBarController.install()
+                let env = ProcessInfo.processInfo.environment
+                if env["XCTestConfigurationFilePath"] == nil && env["XCTestSessionIdentifier"] == nil {
+                    self?.presentBootstrapFailureAlert(for: error)
+                }
             }
         }
     }
 
+    public func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        guard isPrimaryInstance else { return false }
+        guard let coordinator, hasCompletedBootstrap else {
+            pendingReopenRequested = true
+            return false
+        }
+        Task { @MainActor in
+            await coordinator.presentOnExplicitUserLaunchOrReopen()
+        }
+        return false
+    }
+
     public func application(_: NSApplication, open urls: [URL]) {
+        guard isPrimaryInstance else { return }
         guard let coordinator, hasCompletedBootstrap else {
             pendingIncomingURLs.append(contentsOf: urls)
             return
@@ -4655,5 +4752,17 @@ public final class FolderSliceAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_: Notification) {
         singleInstanceGuard.stopObservingWakeNotifications()
+    }
+
+    private func presentBootstrapFailureAlert(for error: Error) {
+        NSApp.setActivationPolicy(.regular)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.tr("边匣启动初始化遇到问题", "Folder Slice Encountered a Startup Issue")
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: L10n.tr("好", "OK"))
+        NSApp.activate(ignoringOtherApps: true)
+        _ = alert.runModal()
+        NSApp.setActivationPolicy(.accessory)
     }
 }

@@ -13,18 +13,102 @@ if [[ ! -d "${APP_BUNDLE}" ]]; then
   exit 1
 fi
 
-echo "==> [1/5] Deep & strict codesign verification on ${APP_BUNDLE}..."
+has_hardened_runtime_flag() {
+  local sign_output="$1"
+  echo "${sign_output}" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)'
+}
+
+is_adhoc_signature() {
+  local sign_output="$1"
+  echo "${sign_output}" | grep -Eq '^Signature=adhoc$'
+}
+
+extract_team_id() {
+  local sign_output="$1"
+  echo "${sign_output}" | awk -F= '/^TeamIdentifier=/{print $2; exit}'
+}
+
+ACTIVE_DMG_MOUNT_DIR=""
+cleanup_dmg_mount() {
+  if [[ -n "${ACTIVE_DMG_MOUNT_DIR}" ]]; then
+    if [[ -d "${ACTIVE_DMG_MOUNT_DIR}" ]]; then
+      hdiutil detach "${ACTIVE_DMG_MOUNT_DIR}" -quiet 2>/dev/null || hdiutil detach "${ACTIVE_DMG_MOUNT_DIR}" -force -quiet 2>/dev/null || true
+      rmdir "${ACTIVE_DMG_MOUNT_DIR}" 2>/dev/null || true
+    fi
+    ACTIVE_DMG_MOUNT_DIR=""
+  fi
+}
+trap cleanup_dmg_mount EXIT INT TERM
+
+echo "==> [1/6] Deep & strict codesign verification on ${APP_BUNDLE}..."
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 
-echo "==> [2/5] Auditing Hardened Runtime flag (runtime / 0x10000)..."
+echo "==> [2/6] Auditing Signature Mode, Hardened Runtime & Library Validation compatibility..."
 SIGN_INFO="$(codesign -dvv "${APP_BUNDLE}" 2>&1)"
-echo "${SIGN_INFO}" | grep -E "Identifier=|Format=|CodeDirectory|Signature|Authority|TeamIdentifier" || true
-if ! echo "${SIGN_INFO}" | grep -q "runtime"; then
-  echo "ERROR: Hardened Runtime flag (runtime) is missing on ${APP_BUNDLE}!" >&2
-  exit 1
+echo "${SIGN_INFO}" | grep -E "^(Identifier=|Format=|CodeDirectory|Signature|Authority|TeamIdentifier)" || true
+
+SPARKLE_COMPONENTS=()
+if [[ -d "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework" ]]; then
+  for xpc in "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/"*.xpc(N); do
+    SPARKLE_COMPONENTS+=("${xpc}")
+  done
+  if [[ -f "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" ]]; then
+    SPARKLE_COMPONENTS+=("${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate")
+  fi
+  if [[ -d "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app" ]]; then
+    SPARKLE_COMPONENTS+=("${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app")
+  fi
+  SPARKLE_COMPONENTS+=("${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework")
 fi
 
-echo "==> [3/5] Auditing embedded Entitlements against forbidden high-risk keys..."
+if is_adhoc_signature "${SIGN_INFO}"; then
+  if [[ "${REQUIRE_NOTARIZED}" == "1" ]]; then
+    echo "ERROR: REQUIRE_NOTARIZED=1 requires a valid Developer ID certificate, but ${APP_BUNDLE} is ad-hoc signed!" >&2
+    exit 1
+  fi
+  if [[ "${#SPARKLE_COMPONENTS[@]}" -gt 0 ]] && has_hardened_runtime_flag "${SIGN_INFO}"; then
+    echo "ERROR: ${APP_BUNDLE} combines Signature=adhoc (no TeamIdentifier) with Hardened Runtime (CS_RUNTIME)!" >&2
+    echo "       macOS dyld/AMFI Library Validation will abort at launch when mapping @rpath/Sparkle.framework." >&2
+    exit 1
+  fi
+  for comp in "${SPARKLE_COMPONENTS[@]}"; do
+    COMP_SIGN_INFO="$(codesign -dvv "${comp}" 2>&1)"
+    if ! is_adhoc_signature "${COMP_SIGN_INFO}"; then
+      echo "ERROR: Signature mode mismatch: ${APP_BUNDLE} is ad-hoc signed, but embedded component ${comp} is not ad-hoc signed!" >&2
+      exit 1
+    fi
+    if has_hardened_runtime_flag "${COMP_SIGN_INFO}"; then
+      echo "ERROR: Embedded component ${comp} combines Signature=adhoc with Hardened Runtime (CS_RUNTIME)!" >&2
+      exit 1
+    fi
+  done
+  echo "Ad-hoc signature mode verified across app and ${#SPARKLE_COMPONENTS[@]} embedded Sparkle component(s) (CS_RUNTIME omitted for Team-ID-less dyld compatibility)."
+else
+  if ! has_hardened_runtime_flag "${SIGN_INFO}"; then
+    echo "ERROR: Hardened Runtime flag (runtime) is missing on certificate-signed ${APP_BUNDLE}!" >&2
+    exit 1
+  fi
+  APP_TEAM_ID="$(extract_team_id "${SIGN_INFO}")"
+  if [[ -z "${APP_TEAM_ID}" || "${APP_TEAM_ID}" == "not set" ]]; then
+    echo "ERROR: Certificate-signed ${APP_BUNDLE} has no valid TeamIdentifier!" >&2
+    exit 1
+  fi
+  for comp in "${SPARKLE_COMPONENTS[@]}"; do
+    COMP_SIGN_INFO="$(codesign -dvv "${comp}" 2>&1)"
+    COMP_TEAM_ID="$(extract_team_id "${COMP_SIGN_INFO}")"
+    if ! has_hardened_runtime_flag "${COMP_SIGN_INFO}"; then
+      echo "ERROR: Hardened Runtime flag (runtime) is missing on embedded component ${comp}!" >&2
+      exit 1
+    fi
+    if [[ "${APP_TEAM_ID}" != "${COMP_TEAM_ID}" ]]; then
+      echo "ERROR: TeamIdentifier mismatch between app (${APP_TEAM_ID}) and embedded component ${comp} (${COMP_TEAM_ID})!" >&2
+      exit 1
+    fi
+  done
+  echo "Developer ID Hardened Runtime & matching TeamIdentifier (${APP_TEAM_ID}) verified across app and ${#SPARKLE_COMPONENTS[@]} embedded Sparkle component(s)."
+fi
+
+echo "==> [3/6] Auditing embedded Entitlements against forbidden high-risk keys..."
 ENTITLEMENTS_XML="$(codesign -d --entitlements - --xml "${APP_BUNDLE}" 2>/dev/null || true)"
 FORBIDDEN_KEYS=(
   "com.apple.security.app-sandbox"
@@ -41,7 +125,7 @@ for key in "${FORBIDDEN_KEYS[@]}"; do
 done
 echo "Entitlements audit passed (zero forbidden keys)."
 
-echo "==> [4/5] Auditing Info.plist metadata (LSUIElement, macOS 14.0+, TCC descriptions, Sparkle 2 keys)..."
+echo "==> [4/6] Auditing Info.plist metadata (LSUIElement, macOS 14.0+, TCC descriptions, Sparkle 2 keys)..."
 INFO_PLIST="${APP_BUNDLE}/Contents/Info.plist"
 REQUIRED_PLIST_KEYS=(
   "LSUIElement"
@@ -94,14 +178,49 @@ if [[ -d "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework" ]]; then
   codesign --verify --deep --strict "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
 fi
 
-echo "==> [5/5] Gatekeeper, DMG integrity & Notarization assessment..."
+echo "==> [5/6] Live dyld/AMFI process launch & @rpath/Sparkle.framework linkage smoke test..."
+APP_BIN="${APP_BUNDLE}/Contents/MacOS/FolderSlice"
+if [[ ! -x "${APP_BIN}" ]]; then
+  echo "ERROR: Main executable missing or not executable at ${APP_BIN}!" >&2
+  exit 1
+fi
+LAUNCH_OUTPUT="$("${APP_BIN}" --verify-launch 2>&1)" || {
+  echo "ERROR: Live dyld process launch failed for ${APP_BIN}!" >&2
+  echo "${LAUNCH_OUTPUT}" >&2
+  exit 1
+}
+echo "${LAUNCH_OUTPUT}"
+if ! echo "${LAUNCH_OUTPUT}" | grep -q "FOLDER_SLICE_LAUNCH_OK" || ! echo "${LAUNCH_OUTPUT}" | grep -q "sparkle=true"; then
+  echo "ERROR: Unexpected launch verification output from ${APP_BIN}: ${LAUNCH_OUTPUT}" >&2
+  exit 1
+fi
+
+echo "==> [6/6] Gatekeeper, DMG integrity & Notarization assessment..."
 if [[ -n "${DMG_PATH}" ]]; then
   if [[ ! -s "${DMG_PATH}" ]]; then
     echo "ERROR: Distributable DMG is missing or empty at ${DMG_PATH}!" >&2
     exit 1
   fi
   hdiutil verify "${DMG_PATH}" >/dev/null
-  echo "DMG CRC32 & UDZO image structure verified (${DMG_PATH})."
+  DMG_MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/folderslice-verify-mnt.XXXXXX")"
+  ACTIVE_DMG_MOUNT_DIR="${DMG_MOUNT_DIR}"
+  if hdiutil attach "${DMG_PATH}" -mountpoint "${DMG_MOUNT_DIR}" -nobrowse -readonly -quiet; then
+    DMG_LAUNCH_OUT=""
+    DMG_LAUNCH_RC=0
+    DMG_LAUNCH_OUT="$("${DMG_MOUNT_DIR}/FolderSlice.app/Contents/MacOS/FolderSlice" --verify-launch 2>&1)" || DMG_LAUNCH_RC=$?
+    cleanup_dmg_mount
+    if [[ "${DMG_LAUNCH_RC}" -ne 0 ]] || ! echo "${DMG_LAUNCH_OUT}" | grep -q "FOLDER_SLICE_LAUNCH_OK" || ! echo "${DMG_LAUNCH_OUT}" | grep -q "sparkle=true"; then
+      echo "ERROR: Packaged FolderSlice.app inside ${DMG_PATH} failed live dyld launch verification (rc=${DMG_LAUNCH_RC}):" >&2
+      echo "${DMG_LAUNCH_OUT}" >&2
+      exit 1
+    fi
+    echo "DMG CRC32, UDZO structure & mounted FolderSlice.app live dyld launch verified (${DMG_PATH})."
+  else
+    ACTIVE_DMG_MOUNT_DIR=""
+    rmdir "${DMG_MOUNT_DIR}" 2>/dev/null || true
+    echo "ERROR: Failed to mount ${DMG_PATH} for packaged binary verification!" >&2
+    exit 1
+  fi
 fi
 if [[ "${REQUIRE_NOTARIZED}" == "1" ]]; then
   spctl --assess -vv --type execute "${APP_BUNDLE}"
@@ -110,11 +229,11 @@ if [[ "${REQUIRE_NOTARIZED}" == "1" ]]; then
     xcrun stapler validate "${DMG_PATH}"
   fi
 else
-  if echo "${SIGN_INFO}" | grep -q "Signature=adhoc"; then
-    echo "Note: Bundle is ad-hoc signed for local/VM testing (set CODESIGN_IDENTITY='Developer ID Application: ...' and REQUIRE_NOTARIZED=1 for notarized Gatekeeper assessment)."
+  if is_adhoc_signature "${SIGN_INFO}"; then
+    echo "Note: Bundle is ad-hoc signed for local/VM/open-source distribution (set CODESIGN_IDENTITY='Developer ID Application: ...' and REQUIRE_NOTARIZED=1 for notarized Gatekeeper assessment)."
   else
     spctl --assess -vv --type execute "${APP_BUNDLE}" || true
   fi
 fi
 
-echo "All Phase 5 (v${SHORT_VER}) signature, Hardened Runtime, AppIcon, localization & security checks PASSED."
+echo "All Phase 5 (v${SHORT_VER}) signature, dyld launch, AppIcon, localization & security checks PASSED."

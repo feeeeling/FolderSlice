@@ -141,6 +141,16 @@ public final class PanelWindowController: PanelWindowControlling {
         slicePanel?.isVisible ?? false
     }
 
+    /// 当用户显式重新打开应用（Finder / Spotlight / 启动台 / 单实例唤醒）且主面板已可见时，
+    /// 确保面板浮现于普通应用窗口之上（若此前处于 `.desktopAttached` 桌面底层钉驻，临时提升窗口层级至 `.floating`，防止被 Finder 遮挡造成“启动没反应”）。
+    public func revealAboveWindowsForExplicitReopen() {
+        guard let panel = slicePanel, panel.isVisible else { return }
+        if panel.level.rawValue < NSWindow.Level.floating.rawValue {
+            panel.level = .floating
+        }
+        panel.orderFrontRegardless()
+    }
+
     public private(set) var focusMode: PanelFocusMode = .passiveNonActivating {
         didSet {
             model.focusMode = focusMode

@@ -7,6 +7,16 @@ DERIVED_DIR="${ROOT_DIR}/.build/xcode-vm"
 CONFIG="${1:-Release}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
+if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
+  HARDENED_RUNTIME_SETTING="YES"
+  SIGN_RUNTIME_FLAGS=(--options runtime --timestamp)
+  SIGN_MODE_DESC="Developer ID + Hardened Runtime"
+else
+  HARDENED_RUNTIME_SETTING="NO"
+  SIGN_RUNTIME_FLAGS=()
+  SIGN_MODE_DESC="Ad-hoc (CS_RUNTIME omitted for dyld @rpath framework compatibility)"
+fi
+
 echo "==> [1/4] Running FolderSliceCore Swift 6 strict-concurrency unit tests..."
 (cd "${ROOT_DIR}/Packages/FolderSliceCore" && swift test -Xswiftc -strict-concurrency=complete)
 
@@ -17,6 +27,7 @@ xcodebuild \
   -configuration "${CONFIG}" \
   -derivedDataPath "${DERIVED_DIR}" \
   FOLDER_SLICE_CODESIGN_IDENTITY="${CODESIGN_IDENTITY}" \
+  FOLDER_SLICE_ENABLE_HARDENED_RUNTIME="${HARDENED_RUNTIME_SETTING}" \
   build
 
 APP_PATH="${DERIVED_DIR}/Build/Products/${CONFIG}/FolderSlice.app"
@@ -26,27 +37,22 @@ STAGE_APP="${DIST_DIR}/FolderSlice.app"
 rm -rf "${STAGE_APP}" "${DIST_DIR}"/FolderSlice-Phase*-VM.zip(N)
 ditto "${APP_PATH}" "${STAGE_APP}"
 
-echo "==> [3/4] Inside-out Hardened Runtime signing for Sparkle.framework & FolderSlice.app..."
-SIGN_TIMESTAMP_FLAGS=()
-if [[ "${CODESIGN_IDENTITY}" != "-" ]]; then
-  SIGN_TIMESTAMP_FLAGS=(--timestamp)
-fi
-
+echo "==> [3/4] Inside-out code signing for Sparkle.framework & FolderSlice.app (${SIGN_MODE_DESC})..."
 SPARKLE_FW="${STAGE_APP}/Contents/Frameworks/Sparkle.framework"
 if [[ -d "${SPARKLE_FW}" ]]; then
   for xpc in "${SPARKLE_FW}/Versions/B/XPCServices/"*.xpc(N); do
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${xpc}"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${xpc}"
   done
   if [[ -f "${SPARKLE_FW}/Versions/B/Autoupdate" ]]; then
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Autoupdate"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Autoupdate"
   fi
   if [[ -d "${SPARKLE_FW}/Versions/B/Updater.app" ]]; then
-    codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Updater.app"
+    codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}/Versions/B/Updater.app"
   fi
-  codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}"
+  codesign --force "${SIGN_RUNTIME_FLAGS[@]}" --sign "${CODESIGN_IDENTITY}" "${SPARKLE_FW}"
 fi
 
-codesign --force --options runtime "${SIGN_TIMESTAMP_FLAGS[@]}" \
+codesign --force "${SIGN_RUNTIME_FLAGS[@]}" \
   --entitlements "${ROOT_DIR}/FolderSlice/FolderSlice.entitlements" \
   --sign "${CODESIGN_IDENTITY}" \
   "${STAGE_APP}"

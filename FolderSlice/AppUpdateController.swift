@@ -10,6 +10,26 @@ import Sparkle
 /// 自动校验 Info.plist 中的 SUPublicEDKey（32 字节 Ed25519 Base64 公钥）与 SUFeedURL，
 /// 确保本地未注入正式公钥的开发/VM 构建不弹出误报错误框，而正式签名发布构建完整激活 EdDSA 自动更新链路。
 public final class AppUpdateController: AppUpdateCoordinating, @unchecked Sendable {
+    /// 供构建与发布核验脚本（`--verify-launch`）在真实进程启动后确认本应用包内嵌的 `@rpath/Sparkle.framework` 已通过 dyld / AMFI Library Validation 加载。
+    public static var isSparkleFrameworkLoadedInProcess: Bool {
+        #if canImport(Sparkle) && !MAS_SANDBOX
+        let sparkleBundle = Bundle(for: SPUStandardUpdaterController.self)
+        guard sparkleBundle.isLoaded || NSClassFromString("SPUStandardUpdaterController") != nil else {
+            return false
+        }
+        if let frameworksURL = Bundle.main.privateFrameworksURL?.resolvingSymlinksInPath() {
+            let loadedPath = sparkleBundle.bundleURL.resolvingSymlinksInPath().path
+            let expectedPrefix = frameworksURL.path.hasSuffix("/") ? frameworksURL.path : frameworksURL.path + "/"
+            if FileManager.default.fileExists(atPath: expectedPrefix + "Sparkle.framework") {
+                return loadedPath.hasPrefix(expectedPrefix)
+            }
+        }
+        return true
+        #else
+        return true
+        #endif
+    }
+
     public static func isValidEd25519PublicKey(_ rawKey: String?) -> Bool {
         guard let trimmed = rawKey?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty,
