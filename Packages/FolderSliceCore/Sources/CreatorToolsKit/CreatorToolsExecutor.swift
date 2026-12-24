@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreGraphics
 import CoreImage
 import CoreMedia
@@ -7,7 +7,7 @@ import ImageIO
 import os
 import StorageSettingsKit
 import UniformTypeIdentifiers
-import Vision
+@preconcurrency import Vision
 
 public enum ExportImageFormat: String, Sendable, Codable, CaseIterable {
     case jpeg

@@ -1,14 +1,14 @@
 import AppKit
-import AVFoundation
-import AVKit
+@preconcurrency import AVFoundation
+@preconcurrency import AVKit
 import CoreGraphics
 import CryptoKit
 import FileIndexEngine
 import Foundation
 import ImageIO
-import PDFKit
-import Quartz
-import QuickLookThumbnailing
+@preconcurrency import PDFKit
+@preconcurrency import Quartz
+@preconcurrency import QuickLookThumbnailing
 import StorageSettingsKit
 import SwiftUI
 import UniformTypeIdentifiers
