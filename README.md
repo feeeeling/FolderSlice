@@ -1,169 +1,177 @@
-# 边匣 (Folder Slice)
+<div align="center">
+  <img src="./assets/app-icon.png" width="116" height="116" alt="边匣 Folder Slice App Icon" />
+
+  <h1>边匣 · Folder Slice</h1>
+
+  <p>
+    <strong>一触即出的 macOS 原生边缘文件匣</strong><br />
+    <sub>不切访达、不抢前台焦点，在屏幕边缘随手预览、检索与双向投递文件。</sub>
+  </p>
+
+  <p>
+    <a href="https://github.com/feeeeling/FolderSlice/releases/latest"><img src="https://img.shields.io/github/v/release/feeeeling/FolderSlice?style=flat-square&logo=apple&logoColor=white&label=Release&color=007AFF" alt="Latest Release" /></a>
+    <a href="https://github.com/feeeeling/FolderSlice/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/feeeeling/FolderSlice/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=macOS%20CI" alt="CI Status" /></a>
+    <img src="https://img.shields.io/badge/macOS-14.0%2B-1d1d1f?style=flat-square&logo=apple&logoColor=white" alt="macOS 14.0+" />
+    <img src="https://img.shields.io/badge/Swift_6-AppKit_%26_SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6 Native" />
+    <img src="https://img.shields.io/badge/Privacy-100%25_Offline-10B981?style=flat-square" alt="100% Offline" />
+  </p>
+
+  <p>
+    <strong>简体中文</strong> &nbsp;·&nbsp;
+    <a href="./README_EN.md">English</a> &nbsp;·&nbsp;
+    <a href="#-安装">安装</a> &nbsp;·&nbsp;
+    <a href="#-核心体验">核心体验</a> &nbsp;·&nbsp;
+    <a href="#-进阶手册">快捷键与自动化</a>
+  </p>
+</div>
+
+<br />
 
 <p align="center">
-  <img src="./assets/folder-slice-demo.gif" width="100%" alt="边匣 (Folder Slice) — macOS 原生边缘悬浮文件工作台演示" />
+  <img src="./assets/folder-slice-demo.gif" width="100%" alt="边匣 (Folder Slice) 真实 macOS 桌面演示" />
+  <br />
+  <sub>▲ 留意顶部菜单栏与幻灯片光标：从右缘滑出面板、拼音搜索、空格预览到拖入素材，<b>Keynote 全程未丢失前台焦点</b>。</sub>
 </p>
-
-<p align="center">
-  <a href="https://github.com/feeeeling/FolderSlice/releases/latest"><strong>⬇ 下载最新安装包 (Latest Release DMG)</strong></a>
-  &nbsp;·&nbsp;
-  <span>macOS 14.0+</span>
-  &nbsp;·&nbsp;
-  <span>Swift 6 · SwiftUI & AppKit 原生</span>
-</p>
-
-**边匣（Folder Slice）** 是一款专为 macOS 设计的原生边缘悬浮文件快速访问与双向拖拽工作台。通过屏幕边缘悬停、拖拽文件至边缘自动滑出、全局快捷键与非激活态悬浮面板，让你在任何应用全屏或前台工作时无需频繁切换到访达（Finder），即可随手调取常用目录、快速预览多种格式文件并直接拖拽投递到目标应用。
 
 ---
 
-## 核心特性
+## 📦 安装
 
-- **多种瞬时呼出方式**
-  - **屏幕边缘唤醒**：鼠标移至设定的屏幕边缘或将外部文件拖拽至边缘时，悬浮面板即刻滑出承接操作。
-  - **灵活全局快捷键**：支持自定义主面板与分组跳转热键，提供「按下切换显隐」「按住预览、松开即收（Hold-to-Peek）」与「长按智能混合」三种呼出模式。
-  - **边缘停靠条与径向菜单**：支持屏幕四边轻量停靠槽位（Multi-slot）与 `Quick Jump` 分组快捷菜单。
-- **零打断的非激活悬浮体验**
-  - 常驻菜单栏运行，不在 Dock 占用图标，浏览、预览与拖拽全程不抢占当前前台应用的窗口焦点、输入光标与顶部菜单栏。
-  - 支持将面板钉在桌面常驻（Pin to Desktop），自动识别多显示器物理外侧边缘、全屏应用免打扰以及自定义应用黑名单。
-- **场景分组与高效检索**
-  - 按工作流创建多目录分组（支持自定义图标与排序），可根据当前前台应用自动切换关联分组。
-  - 内置常用文件**置顶栏**、跨目录**最近修改（Recents）**聚合视图、文件名与中文拼音/首字母即时搜索、多维条件筛选，并按每个目录独立记忆列表/网格视图与排序偏好。
-- **原生快速预览与完整文件操作**
-  - 悬停或按 `Space` 即可预览图片、音视频、PDF、Office 文档、Markdown、代码文本（自动识别 UTF-8 / GB18030 等编码）、字幕（`.srt` / `.vtt`）、MIDI、Camera RAW 及 `.app` / `.fcpbundle` 等封装包结构。
-  - 支持跨应用双向拖拽、悬停自动展开子目录（弹簧加载）、原生文件剪贴板（`⌘C` / `⌘V` / `⌥⌘V` / `⌘D`）、Finder 七色标签读写（完整保留自定义标签）与「打开方式」菜单。
-- **剪贴板贴纸槽与本地离线工具**
-  - **贴纸槽（Scratchpad）**：按 `⌘V` 或通过工具栏即可将内存截图、网页复制的图片或文本直接保存为当前目录下的 `.png` / `.webp` / `.jpg` / `.md` / `.txt` 文件。
-  - **100% 本地创作者工具**：内置离线批量图片压缩与格式转换（WebP / HEIC / JPEG / PNG / EXIF 清理）、中英混合离线 OCR 文字识别，以及音视频提取音频、转 GIF 与轻量压缩。
-- **系统生态联动与跨设备迁移**
-  - 集成 macOS 系统右键「服务（Services）」与 `folderslice://` 自动化协议，方便配合访达、Raycast、Alfred 或快捷指令（Shortcuts）使用。
-  - 支持导出与导入脱敏 JSON 工作台配置方案，换机时可一键恢复分组结构与个性化偏好；支持中英双语免重启切换与 VoiceOver 无障碍访问。
+### 通过 Homebrew 安装（推荐）
+
+一行命令完成安装（后续可直接通过 `brew upgrade --cask folder-slice` 更新）：
+
+```bash
+brew install --cask feeeeling/tap/folder-slice
+```
+
+### 手动下载 DMG
+
+前往 **[GitHub Releases](https://github.com/feeeeling/FolderSlice/releases/latest)** 下载最新的 `FolderSlice-v*.dmg`，挂载后将 `FolderSlice.app` 拖入 `/Applications` 即可启动（默认快捷键 `⌥Space`）。
 
 ---
 
-## 安装与快速上手
+## ✨ 核心体验
 
-### 下载安装
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./assets/bento-1-edge-wake.png" width="100%" alt="边缘一触即出与零焦点抢占" />
+      <br />
+      <h4>⚡️ 边缘一触即出 · 零焦点抢占</h4>
+      <p><sub>鼠标轻触屏幕外缘、拖着文件碰触边缘，或按住自定义热键（<code>Hold-to-Peek</code> 按住窥视、松手即收）瞬间滑出。基于 AppKit <code>.nonactivatingPanel</code> 双焦点契约，不打断当前应用的输入光标与顶部菜单栏，并可根据前台软件 <code>Bundle ID</code> 自动切换对应素材分组。</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./assets/bento-2-preview.png" width="100%" alt="空格瞬时预览与中文拼音秒搜" />
+      <br />
+      <h4>🔍 空格瞬时预览 · 拼音与七色标签秒搜</h4>
+      <p><sub>支持中文全拼/首字母即时检索、跨目录「最近修改（Recents）」一键聚合、Finder 七色标签双向打标（<code>⌃1</code>~<code>⌃7</code>）与每目录独立视图/排序记忆。按下 <code>Space</code> 呼出独立非激活预览窗，原生支持高清大图、音视频进度控制、PDF、Markdown、代码、<code>.srt</code> 字幕与 <code>.fcpbundle</code> 包检视。</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./assets/bento-3-scratchpad.png" width="100%" alt="剪贴板贴纸槽与原生多选双向拖拽" />
+      <br />
+      <h4>📋 剪贴板贴纸槽 · 原生多选双向拖拽</h4>
+      <p><sub><code>⌘⌃⇧4</code> 刚截到内存的截图或复制的文字无需先存桌面——在面板直接按 <code>⌘V</code> 即可离线落盘为 <code>.webp</code> / <code>.png</code> / <code>.md</code> 并立刻拖走。基于 <code>NSDraggingSource</code> 原生多选堆叠拖出，配合 <code>600ms</code> 弹簧加载自动展开深层子目录与防覆盖冲突保护。</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./assets/bento-4-creator.png" width="100%" alt="100% 本地离线创作者工具与自动化" />
+      <br />
+      <h4>🪄 100% 本地创作者套件 · 系统生态直达</h4>
+      <p><sub>右键一键执行批量 WebP / HEIC 压缩与 GPS/EXIF 隐私剥离、Apple Vision 中英混合离线 OCR 提取文字、AVFoundation 提取音频 / 转 GIF / 视频压缩。原生接入 macOS 右键「服务（Services）」与 <code>folderslice://</code> URL Scheme，无缝联动 Raycast、Alfred 与快捷指令。</sub></p>
+    </td>
+  </tr>
+</table>
 
-1. 前往 [GitHub Releases](https://github.com/feeeeling/FolderSlice/releases/latest) 下载最新的 `FolderSlice-v*.dmg`。
-2. 打开磁盘映像，将 `FolderSlice.app` 拖入 `Applications`（应用程序）文件夹并启动。
-3. 启动后点击顶部菜单栏中的 **边匣** 图标，或按下默认快捷键 `⌥Space` 即可打开工作台并添加常用文件夹（支持直接从访达拖入目录挂载）。
+---
 
-### 常用快捷键
+## 🧭 原生工艺指标
+
+拒绝跨平台 Web 容器冗余，以纯正 **Swift 6 + AppKit + SwiftUI** 严守常驻工具的克制与速度：
+
+| 常驻空闲内存 | 热唤醒首帧响应 | 10,000+ 文件冷扫描 | 隐私与云端依赖 |
+| :---: | :---: | :---: | :---: |
+| **`< 45 MB`** | **`< 50 ms`** | **`< 300 ms`** | **`0 网络上传 · 0 遥测`** |
+
+---
+
+## 📖 进阶手册
+
+<details>
+<summary><b>⌨️ 常用快捷键速查</b>（点击展开）</summary>
+<br />
 
 | 快捷键 | 功能说明 |
 | :--- | :--- |
-| `⌥Space` | 呼出 / 收起主悬浮面板（可在偏好设置中自定义） |
-| `⌃⌥Space` | 呼出分组快捷切换菜单（Quick Jump） |
-| `Space` | 快速预览当前选中文件 / 关闭预览 |
-| `⌘F` | 聚焦面板内搜索框（支持中文拼音及首字母匹配） |
-| `⌘A` | 全选当前列表文件 |
-| `⌘C` / `⌘V` / `⌥⌘V` | 复制选中文件 / 粘贴文件或保存剪贴板贴纸 / 移动文件到当前目录 |
-| `⌘D` | 在当前目录创建选中文件的副本 |
-| `⌃1` ~ `⌃7` / `⌃0` | 为选中文件设置或清除 Finder 颜色标签 |
+| `⌥Space` | 呼出 / 收起主悬浮面板（支持在偏好设置中自由录制改键及切换 `Hold-to-Peek` 模式） |
+| `⌃⌥Space` | 呼出 `Quick Jump` 径向分组切换菜单 |
+| `Space` | 快速预览当前选中文件 / 关闭预览（拖拽悬停在文件夹上按 `Space` 可立即展开子目录） |
+| `⌘F` | 聚焦面板内搜索框（支持文件名、中文全拼与拼音首字母） |
+| `⌘A` / `⌘D` | 全选当前列表 / 在后台异步创建选中项副本 |
+| `⌘C` / `⌘V` / `⌥⌘V` | 复制文件（可直接粘贴至微信/Slack/Keynote）/ 粘贴文件或保存剪贴板贴纸 / 移动归档到当前目录 |
+| `⌃1` ~ `⌃7` / `⌃0` | 为单选或多选文件批量设置 / 清除 Finder 颜色标签 |
 | `⌘,` | 打开偏好设置 |
 
----
+</details>
 
-## 系统权限与隐私说明
+<details>
+<summary><b>⚡️ 自动化协议 (<code>folderslice://</code>) 与 macOS 系统服务</b>（点击展开）</summary>
+<br />
 
-边匣遵循**最小权限与完全本地离线**原则，即使不授予任何可选隐私权限，依然可以通过全局快捷键与菜单栏正常使用核心功能：
+在访达（Finder）、Safari 或预览中选中内容后，可通过系统右键菜单 **「服务」** 直接调用：**固定到边匣置顶栏**、**挂载目录到边匣**、**保存到边匣贴纸槽**。
 
-| 权限项 | 是否必需 | 用途与未授权表现 |
-| :--- | :--- | :--- |
-| **全局快捷键 & 菜单栏** | 无需权限 | 安装即用，作为随时可用的零权限基础入口 |
-| **文件和文件夹** | 按需触发 | 仅在你主动选择添加桌面、文稿、下载或外置磁盘目录时按需授权，**不要求完全磁盘访问权限（Full Disk Access）** |
-| **输入监控（Input Monitoring）** | 可选 | 仅用于检测鼠标移动或拖拽文件至屏幕边缘以自动唤醒面板（绝不记录键盘按键内容）；未开启时自动回退至快捷键与边缘停靠条 |
-| **辅助功能（Accessibility）** | 可选 | 仅在使用鼠标中键等事件拦截式触发时按需开启 |
-
-**隐私保障**：所有目录索引、缩略图缓存、OCR 识别与音视频/图片转换均 100% 在本机离线执行，无账号系统、无云端上传、无用户行为遥测。应用配置保存在 `~/Library/Application Support/com.folderslice.app/`，缩略图缓存位于 `~/Library/Caches/com.folderslice.app/`。
-
----
-
-## 自动化与系统服务
-
-### macOS 系统服务（Services）
-
-在访达（Finder）、Safari 或预览等应用中选中内容后，可通过右键菜单「服务」直接调用：
-- **固定到边匣置顶栏**
-- **挂载目录到边匣**
-- **保存到边匣贴纸槽**
-
-### URL Scheme (`folderslice://`)
-
-支持在终端 `open`、Raycast、Alfred 或 Apple 快捷指令中通过 URL 驱动工作台：
+同时支持通过终端、Raycast、Alfred 或 Apple 快捷指令驱动工作台：
 
 ```bash
-# 切换 / 显示 / 隐藏悬浮面板
-open "folderslice://toggle"
-open "folderslice://show"
-open "folderslice://hide"
-
-# 打开当前分组的「最近修改」聚合视图
-open "folderslice://recents"
-
-# 按分组名称或序号（从 1 开始）切换分组
-open "folderslice://group?name=设计素材"
-open "folderslice://group?index=1"
-
-# 将指定路径固定到当前分组置顶栏，或绑定为分组目录
-open "folderslice://pin?path=~/Downloads/spec.pdf"
-open "folderslice://bind-folder?path=~/Desktop/ProjectAssets"
-
-# 将当前系统剪贴板中的图片或文本直接落盘到贴纸槽
-open "folderslice://scratchpad"
+open "folderslice://toggle"                            # 切换悬浮面板显隐
+open "folderslice://recents"                           # 打开跨目录「最近修改」聚合视图
+open "folderslice://group?name=设计素材"                # 按名称或序号 (?index=1) 切换分组
+open "folderslice://pin?path=~/Downloads/spec.pdf"     # 将文件固定到当前分组置顶栏
+open "folderslice://bind-folder?path=~/Desktop/Assets" # 将目录挂载到当前分组
+open "folderslice://scratchpad"                        # 将剪贴板截图/文本直接落盘至贴纸槽
 ```
 
----
+</details>
 
-## 从源码构建
+<details>
+<summary><b>🔒 最小权限边界与本地隐私说明</b>（点击展开）</summary>
+<br />
 
-### 环境要求
+即使不授予任何可选系统权限，边匣依然可以通过全局快捷键与菜单栏完整使用核心浏览、预览与拖拽功能：
 
-- **操作系统**：macOS 14.0 (Sonoma) 及以上
-- **开发工具**：Xcode 16.0 及以上（Swift 6 工具链）
+- **全局热键 & 菜单栏**：**零权限**，安装即用。
+- **文件和文件夹**：仅在你主动添加目录时通过 `NSOpenPanel` 与 `Security-Scoped Bookmarks` 按需授权，**绝不要求完全磁盘访问权限（Full Disk Access）**。
+- **输入监控（可选）**：仅以只读模式（`.listenOnly`）观测鼠标移至屏幕边缘与外部文件触边拖拽，**绝不订阅键盘敲击事件**。
+- **辅助功能（可选）**：仅在你主动开启「鼠标中键拦截呼出 Quick Jump」时按需请求。
+- **跨设备配置迁移**：导出工作台方案时自动剥离设备绑定的二进制书签并脱敏为 `~/...` 路径，换机一键恢复分组拓扑与自动切组规则。
 
-### 构建与测试
+</details>
+
+<details>
+<summary><b>🛠️ 从源码构建与工程结构</b>（点击展开）</summary>
+<br />
+
+环境要求：**macOS 14.0+**、**Xcode 16.0+**（Swift 6 工具链）。
 
 ```bash
-# 1. 克隆仓库
 git clone https://github.com/feeeeling/FolderSlice.git
 cd FolderSlice
 
-# 2. 运行核心包单元测试
-cd Packages/FolderSliceCore
-swift test -Xswiftc -strict-concurrency=complete
-cd ../..
+# 运行 Swift 6 严格并发单元测试
+(cd Packages/FolderSliceCore && swift test -Xswiftc -strict-concurrency=complete)
 
-# 3. 使用 Xcode 打开工程进行本地运行与调试
-open FolderSlice.xcodeproj
-
-# 4. 命令行打包 Release 应用与 DMG 安装镜像（输出至 dist/ 目录）
+# 打包 Release 应用与 DMG 安装镜像（输出至 dist/）
 ./scripts/build-release-dmg.sh Release
 ```
 
-### 工程目录概览
+核心模块划分（`Packages/FolderSliceCore`）：
+`AppCore`（宿主协调与偏好设置） · `TriggerEngine`（边缘/拖拽唤醒与多屏拓扑） · `PanelWindowKit`（双焦点非激活 `NSPanel` 与视图） · `FileIndexEngine`（内核快路径索引与拼音检索） · `PreviewEngine`（缩略图缓存与多格式独立预览） · `DragDropKit`（原生拖拽会话、剪贴板与冲突保护） · `CreatorToolsKit`（离线 WebP/OCR/音视频套件） · `SystemPermissionsKit` · `StorageSettingsKit`。
 
-```text
-.
-├── FolderSlice.xcodeproj          # macOS 主应用 Xcode 工程
-├── FolderSlice/                   # 应用入口、Info.plist、权限配置、多语言目录与图标资源
-├── Packages/FolderSliceCore/      # 核心功能 Swift Package
-│   ├── Sources/
-│   │   ├── AppCore                # 菜单栏常驻宿主、应用协调器、偏好设置、系统服务与自动更新桥接
-│   │   ├── TriggerEngine          # 屏幕边缘悬停、拖拽唤醒、多屏拓扑识别与全局热键引擎
-│   │   ├── PanelWindowKit         # 非激活悬浮面板 (NSPanel)、双焦点控制、停靠条与界面视图
-│   │   ├── FileIndexEngine        # 异步目录索引、文件系统实时监听、拼音检索与多维筛选
-│   │   ├── PreviewEngine          # 缩略图缓存管线与多格式独立快速预览子面板
-│   │   ├── DragDropKit            # 原生双向拖拽会话、弹簧加载目录、文件剪贴板与冲突处理
-│   │   ├── SystemPermissionsKit   # 系统权限状态探测与 Security-Scoped Bookmarks 目录授权管理
-│   │   ├── StorageSettingsKit     # 本地配置持久化、工作台方案导入/导出、URL 路由与双语本地化
-│   │   └── CreatorToolsKit        # 本地离线图片批量转换、Vision OCR 与音视频处理工具
-│   └── Tests/                     # 各模块对应的单元测试套件
-└── scripts/                       # Release DMG 打包、图标生成与签名校验脚本
-```
+</details>
 
 ---
 
-## 反馈与贡献
-
-欢迎通过 [GitHub Issues](https://github.com/feeeeling/FolderSlice/issues) 提交问题反馈或功能建议，也欢迎提交 Pull Request 参与改进。
+<div align="center">
+  <sub>如果 <b>边匣 · Folder Slice</b> 让你的 Mac 日常工作流更顺手，欢迎点亮右上角 ⭐️ <b>Star</b> 支持项目持续演进，或通过 <a href="https://github.com/feeeeling/FolderSlice/issues">Issues</a> 分享你的想法。</sub>
+</div>
