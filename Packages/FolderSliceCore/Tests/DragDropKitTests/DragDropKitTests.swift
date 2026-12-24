@@ -303,9 +303,12 @@ struct DragDropKitTests {
         let slowProvider = try #require(slowWriters.first?.writer as? SliceFilePromiseProvider)
         let slowDest = dropDestDir.appendingPathComponent("cancelled_Drone_4K.mov")
         let errorBox = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
-        slowProvider.delegate?.filePromiseProvider(slowProvider, writePromiseTo: slowDest) { err in
-            errorBox.withLock { $0 = err }
-        }
+        let nonisolatedCompletion = Self.makeNonisolatedPromiseCompletion(into: errorBox)
+        slowProvider.delegate?.filePromiseProvider(
+            slowProvider,
+            writePromiseTo: slowDest,
+            completionHandler: nonisolatedCompletion
+        )
         for _ in 0 ..< 150 where slowCoordinator.activePendingPromiseCount < 1 {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -495,5 +498,13 @@ struct DragDropKitTests {
         #expect(note1.lastPathComponent == "..-Note-Draft.md")
         #expect(note2.lastPathComponent == "..-Note-Draft (2).md")
         #expect(try String(contentsOf: note1, encoding: .utf8) == mdSnippet)
+    }
+
+    private nonisolated static func makeNonisolatedPromiseCompletion(
+        into box: OSAllocatedUnfairLock<(any Error)?>
+    ) -> @Sendable (Error?) -> Void {
+        { err in
+            box.withLock { $0 = err }
+        }
     }
 }

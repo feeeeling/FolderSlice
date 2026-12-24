@@ -144,7 +144,7 @@ struct CreatorToolsKitTests {
 
         let bannerPNG = tempDir.appendingPathComponent("ocr_sample.png")
         let blankPNG = tempDir.appendingPathComponent("blank.png")
-        try Self.writeRenderedTextPNG(text: "FOLDER SLICE 2026\nOFFLINE CREATOR", to: bannerPNG)
+        try await Self.writeRenderedTextPNG(text: "FOLDER SLICE 2026\nOFFLINE CREATOR", to: bannerPNG)
         try Self.writeSolidBlankPNG(to: blankPNG)
 
         let executor = CreatorToolsExecutor()
@@ -386,6 +386,7 @@ struct CreatorToolsKitTests {
         #expect(CGImageDestinationFinalize(dest))
     }
 
+    @MainActor
     private static func writeRenderedTextPNG(text: String, to url: URL) throws {
         let size = NSSize(width: 720, height: 220)
         let rep = NSBitmapImageRep(
